@@ -57,7 +57,7 @@ class EndToEndTest(unittest.TestCase):
         settings.active_provider_id = "p1"
 
         manager = ProviderManager(settings)
-        manager.build_model = lambda cfg: model  # 跳过真实 provider
+        manager.build_model = lambda cfg, effort="": model  # 跳过真实 provider
         window = MainWindow(settings, manager, workspace_store_factory(self.root))
         window.show()
         return window

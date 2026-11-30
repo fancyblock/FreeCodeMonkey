@@ -77,11 +77,15 @@ class ProviderManager:
         self._settings.sync()
 
     # ---- 模型与验证 ----
-    def build_model(self, config: ProviderConfig) -> BaseChatModel:
-        """根据配置构造 LangChain ChatModel。"""
+    def build_model(self, config: ProviderConfig, effort: str = "") -> BaseChatModel:
+        """根据配置构造 LangChain ChatModel。
+
+        ``effort`` 为 low / medium / high 时透传给模型；空串表示不指定，
+        由 provider 使用自己的默认推理强度。
+        """
         config.validate()
         spec = get_spec(config.type)
-        return spec.model_factory(config.values)
+        return spec.model_factory(config.values, effort)
 
     def test_connection(self, config: ProviderConfig) -> str:
         """发送最短测试消息验证连接是否可用。成功时返回模型回复摘要。"""

@@ -21,7 +21,7 @@ from PyQt6.QtWidgets import QApplication
 from app.agent import ApprovalRequest
 from app.config import Settings
 from app.constants import APP_NAME
-from app.core import ProviderConfig, ProviderManager
+from app.core import ProviderConfig, ProviderManager, ProviderStore
 from app.ui import MainWindow
 from store_support import workspace_store_factory
 from app.ui.widgets import ApprovalPanel
@@ -68,7 +68,116 @@ class UiSmokeTest(unittest.TestCase):
             self.assertEqual(
                 [combo.itemData(i) for i in range(combo.count())], ["plan", "build"]
             )
+            # 没有 provider 就不知道模型能力，推理强度整行先不显示
+            self.assertEqual(window._prompt_input.effort(), "")
+            self.assertFalse(window._prompt_input.effort_supported())
+            self.assertFalse(
+                window._prompt_input._effort_combo.isVisibleTo(window._prompt_input)
+            )
+            self.assertFalse(
+                window._prompt_input._effort_label.isVisibleTo(window._prompt_input)
+            )
             window.close()
+
+    def _window_with_providers(self, tmp: str) -> MainWindow:
+        """一个支持推理强度的、一个老 Claude、一个 Ollama。"""
+        settings = self._make_settings(tmp)
+        settings.providers_json = ProviderStore.dumps(
+            [
+                ProviderConfig(
+                    id="gpt",
+                    type="openai_compatible",
+                    values={"name": "GPT", "api_key": "sk-test", "model": "gpt-5"},
+                ),
+                ProviderConfig(
+                    id="old-claude",
+                    type="anthropic",
+                    values={"name": "旧 Claude", "api_key": "sk-test",
+                            "model": "claude-sonnet-4-5"},
+                ),
+                ProviderConfig(
+                    id="local",
+                    type="ollama",
+                    values={"name": "本地", "model": "qwen2.5-coder"},
+                ),
+            ]
+        )
+        settings.active_provider_id = "gpt"
+        window = self._make_window(settings)
+        window.show()
+        return window
+
+    def test_effort_option_follows_provider_capability(self) -> None:
+        """能选的模型给四档；不支持的置灰；Ollama 整行隐藏。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            window = self._window_with_providers(tmp)
+            prompt = window._prompt_input
+            combo = prompt._effort_combo
+
+            self.assertTrue(prompt.effort_supported())
+            self.assertTrue(combo.isVisibleTo(prompt))
+            self.assertTrue(combo.isEnabledTo(prompt))
+            self.assertEqual(
+                [combo.itemText(i) for i in range(combo.count())],
+                ["默认", "低", "中", "高"],
+            )
+            self.assertEqual(
+                [combo.itemData(i) for i in range(combo.count())],
+                ["", "low", "medium", "high"],
+            )
+            self.assertEqual(prompt.effort(), "")
+            combo.setCurrentIndex(combo.findData("high"))
+            self.assertEqual(prompt.effort(), "high")
+
+            # 老 Claude：选项还在，但置灰并说明原因，不会再传出去
+            picker = window._provider_combo
+            picker.setCurrentIndex(picker.findData("old-claude"))
+            self.assertFalse(prompt.effort_supported())
+            self.assertTrue(combo.isVisibleTo(prompt))
+            self.assertFalse(combo.isEnabledTo(prompt))
+            self.assertEqual(prompt.effort(), "")
+            self.assertIn("claude-sonnet-4-5", combo.toolTip())
+
+            # Ollama：整个选项连标题一起收起来
+            picker.setCurrentIndex(picker.findData("local"))
+            self.assertFalse(combo.isVisibleTo(window._prompt_input))
+            self.assertFalse(
+                prompt._effort_label.isVisibleTo(window._prompt_input)
+            )
+            self.assertEqual(prompt.effort(), "")
+
+            # 切回支持的模型：恢复可选
+            picker.setCurrentIndex(picker.findData("gpt"))
+            self.assertTrue(prompt.effort_supported())
+            self.assertTrue(combo.isEnabledTo(prompt))
+            window.close()
+
+    def test_running_keeps_unsupported_effort_disabled(self) -> None:
+        """任务结束后不能把本应置灰的推理强度重新点亮。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            window = self._window_with_providers(tmp)
+            picker = window._provider_combo
+            picker.setCurrentIndex(picker.findData("old-claude"))
+            combo = window._prompt_input._effort_combo
+            window._prompt_input.set_running(True)
+            window._prompt_input.set_running(False)
+            self.assertFalse(combo.isEnabledTo(window._prompt_input))
+            window.close()
+
+    def test_reasoning_effort_reaches_model(self) -> None:
+        """选了推理强度才往模型上透传；默认不动 provider 的参数。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = self._make_settings(tmp)
+            manager = ProviderManager(settings)
+            config = ProviderConfig(
+                id="p1",
+                type="openai_compatible",
+                values={"name": "fake", "api_key": "sk-test", "model": "fake-model"},
+            )
+            self.assertIsNone(manager.build_model(config).reasoning_effort)
+            self.assertEqual(
+                manager.build_model(config, effort="high").reasoning_effort, "high"
+            )
 
     def test_prompt_list_records_and_jumps(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

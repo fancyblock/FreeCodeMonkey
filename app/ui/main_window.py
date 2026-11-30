@@ -43,7 +43,12 @@ from app.constants import (
     MAX_SESSIONS,
     MAX_WORKSPACE_HISTORY,
 )
-from app.core import ProviderManager, get_spec
+from app.core import (
+    EffortSupport,
+    ProviderManager,
+    get_spec,
+    reasoning_effort_support,
+)
 from app.ui import attention, sound
 from app.ui.agent_bridge import AgentBridge
 from app.ui.dialogs import FilePreviewDialog, SettingsDialog
@@ -277,6 +282,7 @@ class MainWindow(QMainWindow):
         has_provider = len(configs) > 0
         self._prompt_input.setDisabled(not has_provider)
         self._prompt_input.set_context_window(self._active_context_window())
+        self._apply_effort_support()
         if has_provider:
             self.statusBar().showMessage("就绪")
         else:
@@ -288,6 +294,17 @@ class MainWindow(QMainWindow):
         if provider_id:
             self._manager.active_id = str(provider_id)
             self._prompt_input.set_context_window(self._active_context_window())
+            self._apply_effort_support()
+
+    def _apply_effort_support(self) -> None:
+        """按当前模型的真实能力决定「推理强度」是可选、置灰还是整行不显示。"""
+        config = self._manager.active_config
+        support = (
+            reasoning_effort_support(config.type, config.values)
+            if config is not None
+            else EffortSupport(mode="hidden")
+        )
+        self._prompt_input.set_effort_support(support)
 
     def _active_context_window(self) -> int:
         config = self._manager.active_config
@@ -851,6 +868,7 @@ class MainWindow(QMainWindow):
             return
 
         mode = self._prompt_input.mode()
+        effort = self._prompt_input.effort()
         try:
             workspace = Workspace(self._workspace_root, read_only=(mode == "plan"))
         except ValueError as exc:
@@ -858,7 +876,7 @@ class MainWindow(QMainWindow):
             return
 
         try:
-            model = self._manager.build_model(config)
+            model = self._manager.build_model(config, effort=effort)
         except ValueError as exc:
             self._chat_view.append_system(f"配置错误：{exc}")
             return
@@ -879,7 +897,8 @@ class MainWindow(QMainWindow):
         )
         self._prompt_input.clear()
         self._prompt_input.set_running(True)
-        self.statusBar().showMessage(f"正在调用 {config.name}（{mode}）…")
+        detail = mode if not effort else f"{mode} · 推理强度 {self._prompt_input.effort_label()}"
+        self.statusBar().showMessage(f"正在调用 {config.name}（{detail}）…")
 
         bridge = AgentBridge(self)
         bridge.agent_event.connect(self._on_agent_event)

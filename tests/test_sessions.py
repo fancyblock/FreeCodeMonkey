@@ -1093,7 +1093,7 @@ class SessionWindowTest(unittest.TestCase):
             worker = _Stub()
             thread = _Thread()
 
-        window._manager.build_model = lambda cfg: object()
+        window._manager.build_model = lambda cfg, effort="": object()
         with patch("app.ui.main_window.run_in_thread", return_value=_Handle()):
             window._on_submit("跑一个任务")
 

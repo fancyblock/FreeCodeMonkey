@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
 
 from app.agent import ApprovalRequest
 from app.agent.usage import APPROXIMATE_MARK, compact_tokens
+from app.core import EffortSupport
 from app.constants import DEFAULT_CONTEXT_WINDOW
 from app.ui.icons import icon
 from app.ui.theme import context_level, palette, repolish
@@ -27,6 +28,17 @@ _MODE_OPTIONS = (
     ("build", "Build", "可写：直接修改代码并执行命令，危险操作会弹窗确认"),
 )
 _DEFAULT_MODE = "build"
+
+# 推理强度：空串表示不传参数，交给 provider 自己的默认值。
+# 具体能选哪几档由当前模型的能力表决定，见 set_effort_support。
+_EFFORT_OPTIONS = {
+    "": ("默认", "不额外传参数，使用模型默认的推理强度"),
+    "low": ("低", "少花推理 token，响应更快；复杂任务可能想得不够细"),
+    "medium": ("中", "速度与质量折中，适合大多数任务"),
+    "high": ("高", "多花推理 token，优先保证复杂任务的正确性"),
+}
+_DEFAULT_EFFORT = ""
+_EFFORT_HINT = "控制模型花多少力气推理：越高越慢，复杂任务更稳"
 
 # 还没有任何一轮的用量时的占位，保持标签常驻，避免布局跳动
 _TOKEN_PLACEHOLDER = "—"
@@ -50,6 +62,7 @@ class PromptInput(QWidget):
     submitted = pyqtSignal(str)
     stop_requested = pyqtSignal()
     mode_changed = pyqtSignal(str)
+    effort_changed = pyqtSignal(str)
     new_session_requested = pyqtSignal()
     approval_resolved = pyqtSignal(str, object)  # request_id, ApprovalDecision
     approval_size_changed = pyqtSignal()  # 卡片展开 / 收起参数后的高度变化
@@ -59,10 +72,15 @@ class PromptInput(QWidget):
         self._approval = ApprovalPanel()
         self._edit = _PromptEdit()
         self._mode_combo = QComboBox()
+        self._effort_label = QLabel("推理强度：")
+        self._effort_combo = QComboBox()
         self._context_bar = QProgressBar()
         self._token_label = QLabel()
         self._used_tokens = 0
         self._window_tokens = DEFAULT_CONTEXT_WINDOW
+        # 当前模型是否允许选推理强度；未拿到 provider 信息前整行先不显示
+        self._effort_supported = False
+        self._running = False
         self._send_button = QPushButton("发送 (Ctrl+Enter)")
         self._send_button.setObjectName("primary")
         self._send_button.setIcon(icon("send", palette().on_accent, 14))
@@ -91,6 +109,12 @@ class PromptInput(QWidget):
         if default_index >= 0:
             self._mode_combo.setCurrentIndex(default_index)
 
+        self._effort_combo.setToolTip(_EFFORT_HINT)
+        self._fill_effort_options(("low", "medium", "high"))
+        # 具体能不能选等 set_effort_support 拿到当前 provider 后再定
+        self._effort_label.setVisible(False)
+        self._effort_combo.setVisible(False)
+
         self._context_bar.setRange(0, 100)
         self._context_bar.setValue(0)
         self._context_bar.setFormat("%p%")
@@ -106,6 +130,8 @@ class PromptInput(QWidget):
         buttons = QHBoxLayout()
         buttons.addWidget(QLabel("Agent："))
         buttons.addWidget(self._mode_combo)
+        buttons.addWidget(self._effort_label)
+        buttons.addWidget(self._effort_combo)
         buttons.addWidget(self._new_session_button)
         buttons.addStretch(1)
         buttons.addWidget(self._token_label)
@@ -127,6 +153,7 @@ class PromptInput(QWidget):
         self._stop_button.clicked.connect(self.stop_requested.emit)
         self._edit.submit_shortcut.connect(self._emit_text)
         self._mode_combo.currentIndexChanged.connect(self._on_mode_changed)
+        self._effort_combo.currentIndexChanged.connect(self._on_effort_changed)
         self._approval.resolved.connect(self.approval_resolved.emit)
         self._approval.height_changed.connect(self._on_approval_size_changed)
 
@@ -138,6 +165,11 @@ class PromptInput(QWidget):
         mode = self._mode_combo.itemData(index)
         if mode:
             self.mode_changed.emit(str(mode))
+
+    def _on_effort_changed(self, index: int) -> None:
+        # 「默认」的值为空串，也要照常通知出去
+        effort = self._effort_combo.itemData(index)
+        self.effort_changed.emit(str(effort or ""))
 
     def _emit_text(self) -> None:
         text = self.to_plain_text()
@@ -151,6 +183,61 @@ class PromptInput(QWidget):
         """当前选中的 agent 模式：plan 或 build。"""
         data = self._mode_combo.currentData()
         return str(data) if data else _DEFAULT_MODE
+
+    def effort(self) -> str:
+        """当前选中的推理强度：low / medium / high，空串表示不指定。
+
+        模型不支持时一律返回空串：界面上残留的旧选择不会被传给模型。
+        """
+        if not self._effort_supported:
+            return _DEFAULT_EFFORT
+        data = self._effort_combo.currentData()
+        return str(data) if data else _DEFAULT_EFFORT
+
+    def effort_label(self) -> str:
+        """推理强度在下拉框里显示的文字（默认/低/中/高）。"""
+        return self._effort_combo.currentText()
+
+    # ---- 推理强度可用性 ----
+    def set_effort_support(self, support: EffortSupport) -> None:
+        """按当前 provider / 模型的真实能力更新这个选项。
+
+        hidden 整行隐藏、off 显示但置灰并说明原因、on 给出真正可选的档位。
+        """
+        visible = support.mode != "hidden"
+        self._effort_supported = support.mode == "on"
+        self._effort_label.setVisible(visible)
+        self._effort_combo.setVisible(visible)
+        if visible:
+            self._fill_effort_options(support.levels)
+        self._effort_combo.setEnabled(self._effort_supported and not self._running)
+        self._effort_combo.setToolTip(
+            _EFFORT_HINT if self._effort_supported else support.reason or _EFFORT_HINT
+        )
+
+    def effort_supported(self) -> bool:
+        """当前模型是否允许选推理强度（测试与调试用）。"""
+        return self._effort_supported
+
+    def _fill_effort_options(self, levels: tuple[str, ...]) -> None:
+        """重建选项：默认 + 模型声明的档位；旧选择不在了就回落到默认。"""
+        previous = self._effort_combo.currentData()
+        self._effort_combo.blockSignals(True)
+        self._effort_combo.clear()
+        for effort in ("", *levels):
+            if effort not in _EFFORT_OPTIONS:
+                # 核心层只会给低/中/高，这里挡一下外部构造的意外值
+                continue
+            label, tip = _EFFORT_OPTIONS[effort]
+            self._effort_combo.addItem(label, effort)
+            self._effort_combo.setItemData(
+                self._effort_combo.count() - 1,
+                tip,
+                Qt.ItemDataRole.ToolTipRole,
+            )
+        index = self._effort_combo.findData(previous) if previous else -1
+        self._effort_combo.setCurrentIndex(max(index, 0))
+        self._effort_combo.blockSignals(False)
 
     # ---- 上下文占用 ----
     def set_context_usage(self, used_tokens: int, window_tokens: int) -> None:
@@ -255,9 +342,12 @@ class PromptInput(QWidget):
 
     def set_running(self, running: bool) -> None:
         """任务进行中：禁用输入与发送，显示停止按钮。"""
+        self._running = running
         self._edit.setDisabled(running)
         self._send_button.setDisabled(running)
         self._mode_combo.setDisabled(running)
+        # 模型不支持推理强度时本来就该一直置灰，别被「任务结束」重新点亮
+        self._effort_combo.setDisabled(running or not self._effort_supported)
         # 任务执行中不允许换会话，按钮同步置灰，避免点了没反应
         self._new_session_button.setDisabled(running)
         self._stop_button.setVisible(running)
