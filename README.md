@@ -25,6 +25,9 @@
 - **token 用量**：进度条左边显示这一轮模型的输入 / 输出 token（`↑ 12.3k ↓ 1.8k`），
   悬停看本轮明细与会话累计；换会话时跟着换成那一轮的。数值取 provider 回报的用量，
   模型不回报时按字符估算并加 `≈`。累计随会话存盘，关掉程序再打开还在。
+- **MCP 工具**：在「编辑 → 设置 → MCP Server」里配置本机的 MCP server（stdio），
+  它提供的工具会以 `mcp__<server>__<tool>` 的名字交给模型，调用同样要你确认。
+  Plan 模式不暴露 MCP 工具；完全信任的 server 可以在设置里关掉逐次确认。
 - 每次工具调用都以步骤行形式出现在对话区，你能看清它在做什么。
 - **本轮文件修改**：这一轮改过文件（`edit_file` 写入、或 `run_command` 生成/删除的），
   结束时会在对话最后列出清单：新建 / 修改 / 删除的路径与行数变化。整轮没动过文件就不显示。
@@ -61,6 +64,11 @@ app/
 │   ├── provider_types.py        类型元数据 + LangChain 模型工厂
 │   ├── provider_config.py       配置模型 + JSON 编解码
 │   └── provider_manager.py      增删查、持久化、连接验证
+├── mcp/                         ★ MCP 客户端（stdio）
+│   ├── config.py                server 配置 + JSON 编解码
+│   ├── bridge.py                异步循环线程 + 常驻协程：把异步 SDK 桥成同步调用
+│   ├── client.py                连接管理、工具清单、同步 call_tool
+│   └── tools.py                 MCP 工具 → agent Tool（命名、审批、结果前缀）
 ├── agent/                       ★ 编程智能体（不依赖 Qt，可无界面运行）
 │   ├── events.py                事件定义（步骤/工具/结果/结束）
 │   ├── approval.py              审批协议 + 测试用放行/拒绝通道
@@ -134,12 +142,32 @@ app/
 后三个工具基于 tree-sitter，**只解析 Python**，属于语法级信息：没有类型推导，
 也没有跨文件引用索引。结果是结构化行号，不会把整份文件塞进上下文。
 
+#### MCP 工具
+
+在「编辑 → 设置 → MCP Server」里添加本机的 MCP server（目前只支持 stdio）：
+填名称、启动命令（如 `npx` / `uvx` / `python`）、每行一个参数、按需补环境变量与工作目录，
+点「测试连接」会真的拉起进程读一次工具清单。已连接 server 的工具以
+`mcp__<server>__<tool>` 的形式交给模型：
+
+- `<server>` 是设置里起的名字（清洗成合法标识符），整体超长会截断到 64 字符
+  （OpenAI 对工具名的硬限制）；
+- 默认每次调用都要确认，审批卡显示 `MCP:<server> · 参数`；
+- 关掉「逐次确认」后该 server 的工具直接执行——MCP server 不受工作区路径限制，
+  只对完全信任的本机 server 开启；
+- Plan 模式一律不注入 MCP 工具：协议里的 `readOnlyHint` 只是提示，规范明确要求
+  客户端不得据此做安全决策；
+- 调用超时（默认 120 秒）或 server 断开后，该 server 会被标记失效并提示重新连接，
+  不会反复往一个死掉的进程里投任务；
+- 工具清单在连接时读一次，server 运行中新增的工具要重连才可见。
+
 #### 安全边界
 
 - **路径限制**：所有路径解析后必须落在工作区内，越界直接返回错误文本，不会执行。
 - **Plan 模式只读**：Plan 只注册读类工具，写文件与执行命令在模型侧不可见；runtime 另有一道拦截，模型强行调用也会被拒绝且不触发审批。
 - **上下文预算**：单次请求正文超过 40k 字符时，从最旧的工具输出开始替换成占位提示（模型可重新调用工具取回），不删除消息，避免工具调用链失配。
 - **审批**：写文件和执行命令每次都要确认——确认卡直接出现在输入框上方，不打断视野；默认焦点在「拒绝」上，Esc 也按拒绝处理；勾选「本任务内不再询问」后同类放行。
+- **MCP 工具默认需审批**：MCP server 是外部进程，能力不受工作区路径沙箱约束，
+  能读写哪里由它自己决定。默认每次调用都要确认，只有显式关掉「逐次确认」才自动执行。
 - **拒绝可反馈**：拒绝结果会作为工具消息回灌，模型知道被拒并会换方案，而不是假装成功。
 - **输出截断**：工具返回最长 12000 字符，grep 最多 80 行，避免撑爆上下文。
 - **超时**：命令默认 60 秒、上限 600 秒，超时强制终止。
@@ -181,6 +209,9 @@ python -m venv .venv
    「编辑 → 清空对话」只清掉当前这一轮的内容，会话本身还留在列表里。
 5. 顶部切换工作区时，会话列表、提示词列表和对话区会一起换成那个目录自己的记录；
    各工作区的会话互不混杂。
+6. 要用 MCP server：进「编辑 → 设置 → MCP Server」添加，填名称、启动命令、
+   每行一个参数，点「测试连接」确认能读到工具，再点「完成」。主窗口会在后台连接，
+   状态栏会报连上几个服务、共多少工具。
 
 会话跟着工作区走：每个工作区目录下有一个 `.free-code-monkey/sessions.json`，
 只装这个目录的会话。把项目目录拷走、备份或换台机器，记录就一起带过去了；
@@ -206,6 +237,10 @@ python -m venv .venv
 .venv\Scripts\python.exe tests\test_changes.py       # 本轮文件改动：快照差异、清单展示与导出
 .venv\Scripts\python.exe tests\test_usage.py         # token 用量：读取、累加、标签与会话存盘
 .venv\Scripts\python.exe tests\test_attention.py     # 任务栏闪烁：何时闪、何时不闪
+.venv\Scripts\python.exe tests\test_mcp_client.py    # MCP 客户端：配置、异步桥接、真实 stdio 连接
+.venv\Scripts\python.exe tests\test_mcp_tools.py     # MCP 工具适配：命名、审批属性、结果前缀
+.venv\Scripts\python.exe tests\test_mcp_settings.py  # 设置页：页签、校验拦截与落盘
+.venv\Scripts\python.exe tests\test_mcp_end_to_end.py # 端到端：模型调用 MCP 工具
 ```
 
 `test_ui_run.py` 里唯一被替换的是模型，线程、跨线程信号、确认卡交互、事件渲染都是真的。
@@ -221,6 +256,9 @@ python -m venv .venv
 - 只有语法级理解：没有 LSP，不支持跳转定义、跨文件引用分析或类型推导；
   tree-sitter 目前只接了 Python（加语言只需在 `syntax.py` 的 `GRAMMARS` 里登记）。
 - `langgraph` 已在依赖中但未使用，保留给将来需要多 agent 或断点续跑时替换 `runtime.py`。
+- MCP 只支持 stdio（本机子进程），不支持远程 HTTP / SSE server。装 `mcp` 依赖时
+  如果本机 pip 源没同步到该包，需要临时指定官方源：
+  `pip install -i https://pypi.org/simple "mcp>=2.3,<3"`。
 
 #### 两个踩过的坑（改代码前先读）
 

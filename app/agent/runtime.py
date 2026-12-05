@@ -195,6 +195,12 @@ def summarize_call(tool_name: str, args: dict[str, Any]) -> str:
     """一行描述一次工具调用，供审批弹窗与界面步骤共用。"""
     if tool_name == "run_command":
         return clip_text(str(args.get("command", "")), 90)
+    if tool_name.startswith("mcp__"):
+        # 形如 mcp__filesystem__read_file：中间一段是 server 名
+        parts = tool_name.split("__")
+        server = parts[1] if len(parts) > 1 else "mcp"
+        detail = clip_text(json.dumps(args, ensure_ascii=False), 90)
+        return f"MCP:{server} · {detail}"
     if tool_name == "edit_file":
         path = str(args.get("path", ""))
         old = args.get("old_string")

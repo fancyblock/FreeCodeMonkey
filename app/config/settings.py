@@ -38,6 +38,16 @@ class Settings:
     def active_provider_id(self, value: str) -> None:
         self._q.setValue("llm/active_provider_id", value)
 
+    # ---- MCP server ----
+    @property
+    def mcp_servers_json(self) -> str:
+        """已保存的 MCP server 列表（JSON 字符串）。"""
+        return self._q.value("mcp/servers_json", "[]", str)
+
+    @mcp_servers_json.setter
+    def mcp_servers_json(self, value: str) -> None:
+        self._q.setValue("mcp/servers_json", value)
+
     # ---- Agent 工作区 ----
     @property
     def workspace_root(self) -> str:

@@ -49,6 +49,8 @@ from app.core import (
     get_spec,
     reasoning_effort_support,
 )
+from app.mcp import McpClientManager, McpServerStore
+from app.mcp.tools import build_mcp_tools
 from app.ui import attention, sound
 from app.ui.agent_bridge import AgentBridge
 from app.ui.dialogs import FilePreviewDialog, SettingsDialog
@@ -119,6 +121,11 @@ class MainWindow(QMainWindow):
         self._files_changed = False
         # 确认卡出现前的上下分栏比例，确认完按原样还回去
         self._input_sizes: list[int] | None = None
+        # MCP：连接在后台建立，工具清单缓存下来供每次任务复用
+        self._mcp = McpClientManager()
+        self._mcp_handle = None
+        # 连接进行中又改了配置：等这一轮结束后再按新配置重连
+        self._mcp_dirty = False
 
         self._chat_view = ChatView()
         self._prompt_input = PromptInput()
@@ -137,6 +144,8 @@ class MainWindow(QMainWindow):
         self._file_tree.set_root(self._workspace_root)
         self._restore_state()
         self._restore_sessions()
+        # MCP server 冷启动可能要几秒：放后台连，窗口先出来
+        self._start_mcp()
 
     # ---- 构建 ----
     def _build_ui(self) -> None:
@@ -849,11 +858,71 @@ class MainWindow(QMainWindow):
                 self._release_handle(handle)
 
         # 关窗前把当前会话存下来，下次启动能接着看
+        # MCP server 是子进程：不主动断开会残留在系统里
+        self._mcp.close_all()
         self._prompt_input.clear_approval()
         self._save_active_session()
         self._settings.geometry = self.saveGeometry()
         self._settings.sync()
         super().closeEvent(event)
+
+    # ---- MCP ----
+    def _start_mcp(self) -> None:
+        """按配置在后台建立连接。connect_all 内部会先关掉旧连接。"""
+        if self._mcp_handle is not None:
+            # 上一轮还没结束：记下来，等它 finished 再按新配置重连
+            self._mcp_dirty = True
+            return
+        configs = McpServerStore.loads(self._settings.mcp_servers_json)
+        # 没配置且没有旧连接：不必为一次空连接起线程
+        if not configs and not self._mcp.tools:
+            return
+        handle = run_in_thread(self._mcp.connect_all, configs)
+        self._mcp_handle = handle
+        handle.worker.result.connect(self._on_mcp_ready)
+        handle.worker.failed.connect(self._on_mcp_failed)
+        handle.thread.finished.connect(self._on_mcp_finished)
+
+    @pyqtSlot(object)
+    def _on_mcp_ready(self, statuses: list) -> None:
+        connected = [status for status in statuses if status.connected]
+        if connected:
+            self.statusBar().showMessage(
+                f"MCP：{len(connected)} 个服务已连接，"
+                f"{len(self._mcp.tools)} 个工具可用",
+                5000,
+            )
+            return
+        failed = [s for s in statuses if s.error and s.error != "已禁用"]
+        if failed:
+            self.statusBar().showMessage(
+                f"MCP：{len(failed)} 个服务连接失败，详见设置", 8000
+            )
+
+    @pyqtSlot(str)
+    def _on_mcp_failed(self, message: str) -> None:
+        self.statusBar().showMessage(f"MCP 连接失败：{message}", 8000)
+
+    @pyqtSlot()
+    def _on_mcp_finished(self) -> None:
+        handle = self._mcp_handle
+        self._mcp_handle = None
+        if handle is not None:
+            release_handle(handle)
+        if self._mcp_dirty:
+            self._mcp_dirty = False
+            self._start_mcp()
+
+    def _reload_mcp(self) -> None:
+        """设置里改过 server 配置：按新配置重建连接。
+
+        任务正在跑时先挂起：重连会清空工具清单，正在执行的那一轮会立刻
+        拿到「未连接」。等这一轮结束再补上。
+        """
+        if self._mcp_handle is not None or self._active_handles:
+            self._mcp_dirty = True
+            return
+        self._start_mcp()
 
     # ---- 提交任务 ----
     @pyqtSlot(str)
@@ -869,8 +938,15 @@ class MainWindow(QMainWindow):
 
         mode = self._prompt_input.mode()
         effort = self._prompt_input.effort()
+        # Plan 模式一律不注入 MCP 工具：协议里的 readOnlyHint 只是提示，
+        # 不能拿它当「只读」的依据。外部工具可能改文件，也绕过路径沙箱。
+        mcp_tools = build_mcp_tools(self._mcp, plan_mode=(mode == "plan"))
         try:
-            workspace = Workspace(self._workspace_root, read_only=(mode == "plan"))
+            workspace = Workspace(
+                self._workspace_root,
+                read_only=(mode == "plan"),
+                extra_tools=mcp_tools,
+            )
         except ValueError as exc:
             self._chat_view.append_system(f"工作区不可用：{exc}")
             return
@@ -1004,7 +1080,10 @@ class MainWindow(QMainWindow):
             self._chat_view.append_step(f"{mark} {event.tool}", event.text, tone)
             self.statusBar().showMessage(f"{event.tool} 完成")
             # 一个任务里可能改很多次；只记标记，任务结束再统一刷新一次
-            if event.ok and event.tool in _MUTATING_TOOLS:
+            # MCP 工具可能改文件：保守地一并刷新文件树
+            if event.ok and (
+                event.tool in _MUTATING_TOOLS or event.tool.startswith("mcp__")
+            ):
                 self._files_changed = True
         elif kind == E.DENIED:
             self._chat_view.append_step(f"✗ 已拒绝 {event.tool}", event.text, "bad")
@@ -1119,6 +1198,10 @@ class MainWindow(QMainWindow):
             if matched:
                 self._release_handle(handle)
                 break
+        # 任务期间改过 MCP 配置：现在没人用工具清单了，补上重连
+        if self._mcp_dirty and not self._active_handles and self._mcp_handle is None:
+            self._mcp_dirty = False
+            self._start_mcp()
 
     def _release_handle(self, handle) -> None:
         if handle in self._active_handles:
@@ -1149,9 +1232,13 @@ class MainWindow(QMainWindow):
         self._save_store()
 
     def _open_settings(self) -> None:
-        dialog = SettingsDialog(self._manager, self)
+        before = self._settings.mcp_servers_json
+        dialog = SettingsDialog(self._manager, self._mcp, self._settings, self)
         dialog.exec()
         self._refresh_providers()
+        # 配置动过就按新配置重连；没动就别白折腾一遍 server
+        if self._settings.mcp_servers_json != before:
+            self._reload_mcp()
 
     def _show_about(self) -> None:
         QMessageBox.about(

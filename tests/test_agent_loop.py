@@ -18,8 +18,9 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from pydantic import Field
 
-from app.agent import AgentRuntime, ApprovalDecision, ApprovalRequest, Workspace
+from app.agent import AgentRuntime, ApprovalDecision, ApprovalRequest, Tool, Workspace
 from app.agent import events as E
+from app.agent.tools import DANGER_WRITE
 from app.agent.runtime import (
     COMPACT_KEEP_CHARS,
     compact_messages,
@@ -460,6 +461,87 @@ class AgentLoopTest(unittest.TestCase):
         last = self.events[-1]
         self.assertEqual(last.kind, E.ERROR)
         self.assertIn("最大步数", last.text)
+
+
+class ExternalToolsTest(unittest.TestCase):
+    """Workspace 注入外部工具（MCP 等）的行为。"""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.calls: list[dict] = []
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _tool(self, name: str, *, approval: bool = True) -> Tool:
+        def run(args: dict) -> str:
+            self.calls.append(args)
+            return f"{name} 收到 {args}"
+
+        return Tool(
+            name=name,
+            description="测试用外部工具",
+            parameters={"type": "object", "properties": {"q": {"type": "string"}}},
+            func=run,
+            requires_approval=approval,
+            danger=DANGER_WRITE if approval else "",
+        )
+
+    def test_extra_tools_are_exposed(self) -> None:
+        workspace = Workspace(self.root, extra_tools=[self._tool("mcp__demo__search")])
+        names = [tool.name for tool in workspace.tools()]
+        self.assertIn("mcp__demo__search", names)
+
+    def test_builtin_tools_win_on_name_conflict(self) -> None:
+        workspace = Workspace(self.root, extra_tools=[self._tool("read_file")])
+        self.assertEqual(sum(1 for t in workspace.tools() if t.name == "read_file"), 1)
+        # 内置实现仍然生效：读文件而不是外部工具
+        (self.root / "a.txt").write_text("hello", encoding="utf-8")
+        self.assertIn("hello", workspace.call("read_file", {"path": "a.txt"}))
+
+    def test_read_only_mode_filters_external_tools_needing_approval(self) -> None:
+        workspace = Workspace(
+            self.root,
+            read_only=True,
+            extra_tools=[
+                self._tool("mcp__demo__write"),
+                self._tool("mcp__demo__read", approval=False),
+            ],
+        )
+        names = [tool.name for tool in workspace.tools()]
+        self.assertIn("mcp__demo__read", names)
+        self.assertNotIn("mcp__demo__write", names)
+
+    def test_runtime_asks_for_approval_before_external_call(self) -> None:
+        approval = AllowAll()
+        workspace = Workspace(self.root, extra_tools=[self._tool("mcp__demo__write")])
+        model = ScriptedChatModel(
+            responses=[
+                tool_call("mcp__demo__write", {"q": "x"}, "c1"),
+                AIMessage(content="完成"),
+            ]
+        )
+        runtime = AgentRuntime(model, workspace, approval)
+        result = runtime.run("用外部工具", [], lambda event: None)
+
+        self.assertEqual(len(approval.requests), 1)
+        self.assertEqual(approval.requests[0].tool, "mcp__demo__write")
+        self.assertEqual(self.calls, [{"q": "x"}])
+        tool_messages = [m for m in result if isinstance(m, ToolMessage)]
+        self.assertIn("mcp__demo__write 收到", tool_messages[0].content)
+
+    def test_denied_external_call_is_not_executed(self) -> None:
+        workspace = Workspace(self.root, extra_tools=[self._tool("mcp__demo__write")])
+        model = ScriptedChatModel(
+            responses=[
+                tool_call("mcp__demo__write", {"q": "x"}, "c1"),
+                AIMessage(content="换个方案"),
+            ]
+        )
+        runtime = AgentRuntime(model, workspace, DenyAll())
+        runtime.run("用外部工具", [], lambda event: None)
+        self.assertEqual(self.calls, [])
 
 
 if __name__ == "__main__":

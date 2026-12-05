@@ -91,14 +91,24 @@ class Workspace:
     """工作区：绑定一个根目录，并对外提供工具集合。
 
     read_only=True 时只暴露不需要审批的读类工具，供 Plan 模式使用。
+    extra_tools 用于注入外部工具（MCP server 等）：内置工具优先，
+    同名的外部工具会被跳过，避免覆盖沙箱内的实现。
     """
 
-    def __init__(self, root: Path | str, read_only: bool = False) -> None:
+    def __init__(
+        self,
+        root: Path | str,
+        read_only: bool = False,
+        extra_tools: list[Tool] | None = None,
+    ) -> None:
         self._root = Path(root).expanduser().resolve()
         if not self._root.is_dir():
             raise ValueError(f"工作目录不存在：{self._root}")
         self._read_only = read_only
         tools = self._build_tools()
+        if extra_tools:
+            existing = {tool.name for tool in tools}
+            tools.extend(tool for tool in extra_tools if tool.name not in existing)
         if read_only:
             tools = [tool for tool in tools if not tool.requires_approval]
         self._tools: list[Tool] = tools

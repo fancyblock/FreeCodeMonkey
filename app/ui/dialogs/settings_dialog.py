@@ -1,6 +1,7 @@
-"""设置对话框：管理已保存的 LLM Provider。
+"""设置对话框：管理 LLM Provider 与 MCP Server。
 
-支持新增、删除、编辑 provider，并在保存前异步验证连接可用性。
+两个页签互不影响：Provider 页在「完成」时保存当前表单，
+MCP 页在「完成」时整体校验并落盘。任一侧校验失败都不关闭窗口。
 """
 
 from __future__ import annotations
@@ -16,10 +17,12 @@ from PyQt6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
+from app.config import Settings
 from app.core import (
     ConnectionError,
     ProviderConfig,
@@ -27,22 +30,32 @@ from app.core import (
     PROVIDER_TYPES,
     get_spec,
 )
+from app.mcp import McpClientManager
+from app.ui.dialogs.mcp_page import McpPage
 from app.ui.theme import set_state
 from app.workers import run_in_thread
 
 
 class SettingsDialog(QDialog):
-    """Provider 管理对话框。"""
+    """应用设置：LLM Provider 与 MCP Server。"""
 
-    def __init__(self, manager: ProviderManager, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        manager: ProviderManager,
+        mcp_manager: McpClientManager,
+        settings: Settings,
+        parent: QWidget | None = None,
+    ) -> None:
         super().__init__(parent)
         self._manager = manager
+        self._mcp_manager = mcp_manager
+        self._settings = settings
         self._field_edits: dict[str, QLineEdit] = {}
         self._editing_id: str = ""
         self._active_handles: list = []
 
-        self.setWindowTitle("设置 — LLM Provider")
-        self.setMinimumSize(720, 480)
+        self.setWindowTitle("设置")
+        self.setMinimumSize(780, 560)
         self._build_ui()
         self._connect_signals()
         self._load_list()
@@ -50,6 +63,19 @@ class SettingsDialog(QDialog):
 
     # ---- 构建 ----
     def _build_ui(self) -> None:
+        self._tabs = QTabWidget()
+        self._tabs.addTab(self._build_provider_page(), "LLM Provider")
+        self._mcp_page = McpPage(self._settings, self._mcp_manager, self)
+        self._tabs.addTab(self._mcp_page, "MCP Server")
+
+        self._done_button = QPushButton("完成")
+        self._done_button.clicked.connect(self.accept)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(self._tabs)
+        layout.addWidget(self._done_button, alignment=Qt.AlignmentFlag.AlignRight)
+
+    def _build_provider_page(self) -> QWidget:
         # 左侧：已保存列表
         self._list = QListWidget()
         self._add_button = QPushButton("添加")
@@ -88,12 +114,9 @@ class SettingsDialog(QDialog):
         columns.addLayout(left, 1)
         columns.addLayout(right, 2)
 
-        self._done_button = QPushButton("完成")
-        self._done_button.clicked.connect(self.accept)
-
-        layout = QVBoxLayout(self)
-        layout.addLayout(columns)
-        layout.addWidget(self._done_button, alignment=Qt.AlignmentFlag.AlignRight)
+        page = QWidget()
+        page.setLayout(columns)
+        return page
 
     def _connect_signals(self) -> None:
         self._list.currentItemChanged.connect(self._on_item_changed)
@@ -246,7 +269,13 @@ class SettingsDialog(QDialog):
         config.values.update(self._collect_form_values())
 
     def accept(self) -> None:
-        """保存当前表单（若为新建则写入）并关闭对话框。"""
+        """保存两个页签的内容；任一侧校验失败就留在对话框里。"""
+        error = self._mcp_page.commit()
+        if error:
+            self._tabs.setCurrentWidget(self._mcp_page)
+            self._mcp_page.show_error(f"请先修正：{error}")
+            return
+
         if self._editing_id:
             self._commit_form()
         elif self._field_edits:
@@ -256,6 +285,7 @@ class SettingsDialog(QDialog):
                 try:
                     config.validate()
                 except ValueError as exc:
+                    self._tabs.setCurrentIndex(0)
                     self._test_result.setText(f"请完善必填项：{exc}")
                     set_state(self._test_result, "danger")
                     return
