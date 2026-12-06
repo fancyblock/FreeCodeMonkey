@@ -113,7 +113,9 @@ def changed_files(
         previous = before.get(path)
         if previous is None:
             kind = NEW
-        elif previous != after[path]:
+        elif previous != after[path] or path in edits:
+            # 同长度替换在时间戳精度粗的文件系统上可能看不出变化；
+            # edit_file 自己记过账的路径一律算修改。
             kind = MODIFIED
         else:
             continue

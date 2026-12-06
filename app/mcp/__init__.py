@@ -8,6 +8,9 @@ from .bridge import AsyncBridge, BridgeError, BridgeTimeout
 from .client import McpClientManager, McpServerStatus, McpToolInfo, available
 from .config import (
     DEFAULT_TIMEOUT_SECONDS,
+    TRANSPORT_HTTP,
+    TRANSPORT_STDIO,
+    TRANSPORTS,
     McpServerConfig,
     McpServerStore,
     format_args,
@@ -26,6 +29,9 @@ __all__ = [
     "McpServerStatus",
     "McpServerStore",
     "McpToolInfo",
+    "TRANSPORT_HTTP",
+    "TRANSPORT_STDIO",
+    "TRANSPORTS",
     "available",
     "format_args",
     "format_env",

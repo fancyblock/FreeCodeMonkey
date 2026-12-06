@@ -1,8 +1,11 @@
 """设置里的 MCP Server 管理页。
 
 与 Provider 页同一套交互：左侧列表、右侧表单、改动在「完成」时统一落盘。
-区别是这里多一个「测试连接」：它会真的拉起 server 子进程、读一次工具清单，
-再把结果贴回来——配置对不对，一眼就能看到。
+区别是这里多一个「测试连接」：它会真的连一次、读一次工具清单，再把结果贴回来
+——配置对不对，一眼就能看到。
+
+表单按传输方式分两组字段：stdio 填启动命令与参数，http 只填端点地址。
+两组互斥显示，避免把「地址」填进「命令」这种错误。
 """
 
 from __future__ import annotations
@@ -10,6 +13,7 @@ from __future__ import annotations
 from PyQt6.QtCore import Qt, pyqtSlot
 from PyQt6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QFileDialog,
     QFormLayout,
     QHBoxLayout,
@@ -27,6 +31,8 @@ from PyQt6.QtWidgets import (
 from app.config import Settings
 from app.mcp import (
     DEFAULT_TIMEOUT_SECONDS,
+    TRANSPORT_HTTP,
+    TRANSPORT_STDIO,
     McpClientManager,
     McpServerConfig,
     McpServerStatus,
@@ -91,6 +97,17 @@ class McpPage(QWidget):
 
         self._name_edit = QLineEdit()
         self._name_edit.setPlaceholderText("例如 filesystem")
+        self._transport_combo = QComboBox()
+        self._transport_combo.addItem("本机子进程（stdio）", TRANSPORT_STDIO)
+        self._transport_combo.addItem("HTTP 地址（Streamable HTTP）", TRANSPORT_HTTP)
+        self._transport_combo.setToolTip(
+            "stdio 由本应用拉起子进程；HTTP 连接一个已经在运行的端点。"
+        )
+        self._url_edit = QLineEdit()
+        self._url_edit.setPlaceholderText("例如 http://127.0.0.1:8000/mcp")
+        self._url_edit.setToolTip(
+            "只支持内网或自建的无鉴权端点，暂不支持 Bearer token 与 OAuth 授权。"
+        )
         self._command_edit = QLineEdit()
         self._command_edit.setPlaceholderText("例如 npx、uvx 或 python")
         self._args_edit = QPlainTextEdit()
@@ -122,16 +139,20 @@ class McpPage(QWidget):
 
         form = QFormLayout()
         form.addRow("名称 *", self._name_edit)
+        form.addRow("传输方式", self._transport_combo)
         form.addRow("启动命令 *", self._command_edit)
         form.addRow("参数", self._args_edit)
         form.addRow("环境变量", self._env_edit)
         form.addRow("工作目录", cwd_widget)
+        form.addRow("server 地址 *", self._url_edit)
         form.addRow("", self._enabled_check)
         form.addRow("审批", self._auto_check)
         form.addRow("单次超时", self._timeout_spin)
+        self._form = form
 
         self._form_host = QWidget()
         self._form_host.setLayout(form)
+        self._apply_transport()
 
         self._test_button = QPushButton("测试连接")
         self._test_result = QLabel("")
@@ -154,12 +175,24 @@ class McpPage(QWidget):
         columns.addLayout(left, 1)
         columns.addLayout(right, 2)
 
+    # ---- 传输方式 ----
+    def _apply_transport(self, _index: int = 0) -> None:
+        """按当前传输方式显隐字段组。
+
+        行号对应 _build_ui 里的 addRow 顺序：2-5 是 stdio 组，6 是地址。
+        """
+        is_http = self._transport_combo.currentData() == TRANSPORT_HTTP
+        for row in (2, 3, 4, 5):
+            self._form.setRowVisible(row, not is_http)
+        self._form.setRowVisible(6, is_http)
+
     def _connect_signals(self) -> None:
         self._list.currentItemChanged.connect(self._on_item_changed)
         self._add_button.clicked.connect(self._on_add)
         self._delete_button.clicked.connect(self._on_delete)
         self._browse_button.clicked.connect(self._on_browse)
         self._test_button.clicked.connect(self._on_test)
+        self._transport_combo.currentIndexChanged.connect(self._apply_transport)
 
     # ---- 列表与表单 ----
     def _load_list(self) -> None:
@@ -176,6 +209,8 @@ class McpPage(QWidget):
 
     def _item_text(self, config: McpServerConfig) -> str:
         text = config.label
+        if config.is_http:
+            text += "  [HTTP]"
         if not config.enabled:
             text += "  [已禁用]"
         status = self._manager.status(config.id)
@@ -203,6 +238,9 @@ class McpPage(QWidget):
 
     def _fill_form(self, config: McpServerConfig) -> None:
         self._name_edit.setText(config.name)
+        index = self._transport_combo.findData(config.transport)
+        self._transport_combo.setCurrentIndex(index if index >= 0 else 0)
+        self._url_edit.setText(config.url)
         self._command_edit.setText(config.command)
         self._args_edit.setPlainText(format_args(config.args))
         self._env_edit.setPlainText(format_env(config.env))
@@ -210,6 +248,7 @@ class McpPage(QWidget):
         self._auto_check.setChecked(config.auto_approve)
         self._enabled_check.setChecked(config.enabled)
         self._timeout_spin.setValue(config.call_timeout)
+        self._apply_transport()
         self._form_host.setEnabled(True)
         self._test_button.setEnabled(True)
 
@@ -219,13 +258,16 @@ class McpPage(QWidget):
             self._name_edit,
             self._command_edit,
             self._cwd_edit,
+            self._url_edit,
         ):
             widget.clear()
+        self._transport_combo.setCurrentIndex(0)
         self._args_edit.clear()
         self._env_edit.clear()
         self._auto_check.setChecked(False)
         self._enabled_check.setChecked(True)
         self._timeout_spin.setValue(DEFAULT_TIMEOUT_SECONDS)
+        self._apply_transport()
         self._form_host.setEnabled(False)
         self._test_button.setEnabled(False)
         self._hint.setText("点「添加」新建一个 MCP Server 配置")
@@ -237,6 +279,8 @@ class McpPage(QWidget):
         if config is None:
             return
         config.name = self._name_edit.text().strip()
+        config.transport = self._transport_combo.currentData() or TRANSPORT_STDIO
+        config.url = self._url_edit.text().strip()
         config.command = self._command_edit.text().strip()
         config.args = parse_args(self._args_edit.toPlainText())
         config.env = parse_env(self._env_edit.toPlainText())
@@ -300,7 +344,7 @@ class McpPage(QWidget):
             return
 
         self._test_button.setDisabled(True)
-        self._show_result("正在启动 server 并读取工具清单…", state="")
+        self._show_result("正在连接 server 并读取工具清单…", state="")
         handle = run_in_thread(probe_server, config)
         self._active_handles.append(handle)
         handle.worker.result.connect(lambda status: self._on_test_done(status, handle))

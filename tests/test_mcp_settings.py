@@ -19,7 +19,13 @@ from PyQt6.QtWidgets import QApplication
 
 from app.config import Settings
 from app.core import ProviderManager
-from app.mcp import McpClientManager, McpServerConfig, McpServerStore, available
+from app.mcp import (
+    TRANSPORT_HTTP,
+    McpClientManager,
+    McpServerConfig,
+    McpServerStore,
+    available,
+)
 from app.ui.dialogs.mcp_page import probe_server
 from app.ui.dialogs.settings_dialog import SettingsDialog
 
@@ -135,6 +141,53 @@ class McpSettingsTest(unittest.TestCase):
         page._on_test()
         self.assertIn("配置不完整", page._test_result.text())
         dialog.close()
+
+    # ---- http 传输 ----
+    def test_http_fields_switch_with_transport(self) -> None:
+        dialog = self._dialog()
+        page = dialog._mcp_page
+        page._on_add()
+        # 默认 stdio：命令组可见，地址行隐藏
+        self.assertTrue(page._form.isRowVisible(2))
+        self.assertFalse(page._form.isRowVisible(6))
+
+        page._transport_combo.setCurrentIndex(
+            page._transport_combo.findData(TRANSPORT_HTTP)
+        )
+        self.assertFalse(page._form.isRowVisible(2))
+        self.assertTrue(page._form.isRowVisible(6))
+        dialog.close()
+
+    def test_http_config_is_saved(self) -> None:
+        dialog = self._dialog()
+        page = dialog._mcp_page
+        page._on_add()
+        page._name_edit.setText("内网工具")
+        page._transport_combo.setCurrentIndex(
+            page._transport_combo.findData(TRANSPORT_HTTP)
+        )
+        page._url_edit.setText("http://127.0.0.1:8000/mcp")
+        dialog.accept()
+
+        configs = McpServerStore.loads(self.settings.mcp_servers_json)
+        self.assertEqual(len(configs), 1)
+        self.assertEqual(configs[0].transport, TRANSPORT_HTTP)
+        self.assertEqual(configs[0].url, "http://127.0.0.1:8000/mcp")
+        self.assertEqual(configs[0].command, "")
+
+    def test_http_without_url_blocks_save(self) -> None:
+        dialog = self._dialog()
+        page = dialog._mcp_page
+        page._on_add()
+        page._name_edit.setText("缺地址")
+        page._transport_combo.setCurrentIndex(
+            page._transport_combo.findData(TRANSPORT_HTTP)
+        )
+        dialog.accept()
+
+        self.assertEqual(self.settings.mcp_servers_json, "[]")
+        self.assertIn("地址", page._test_result.text())
+        self.assertEqual(dialog.result(), 0)
 
 
 if __name__ == "__main__":

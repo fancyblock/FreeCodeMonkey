@@ -1,11 +1,12 @@
 """MCP 客户端：连接生命周期与同步调用。
 
 对外只有同步方法，内部全部投递到 ``AsyncBridge`` 的常驻协程执行。
-依赖缺失、命令写错、server 启动失败都不会抛到界面：连接失败记在状态里，
+依赖缺失、命令写错、端点不可达都不会抛到界面：连接失败记在状态里，
 该 server 的工具不进入工具列表，其余 server 照常工作。
 
-第一版只支持 stdio（本机子进程）。远程传输要额外处理鉴权与网络错误，
-留到需要时再加。
+支持 stdio（本机子进程）与 Streamable HTTP（已运行的端点）两种传输。
+http 分支只面向内网或自建的无鉴权 server：不附带自定义请求头，
+需要 Bearer token 或 OAuth 的服务暂不支持。
 """
 
 from __future__ import annotations
@@ -18,12 +19,27 @@ from typing import Any
 from .bridge import AsyncBridge, BridgeTimeout
 from .config import DEFAULT_TIMEOUT_SECONDS, McpServerConfig
 
-# 连接阶段的额外余量：冷启动一个 npx / uvx server 可能要好几秒
+# 连接阶段的额外余量：冷启动一个 npx / uvx server 可能要好几秒，
+# 远端握手与 TLS 协商也可能慢
 CONNECT_TIMEOUT_MARGIN = 60
 # 调用阶段的额外余量：SDK 自己也有 read_timeout，这里只是兜底
 CALL_TIMEOUT_MARGIN = 10
 
 ERROR_PREFIX = "错误："
+# 自建 server 的默认端点路径，配错时最常见的原因就是漏了它
+HTTP_PATH_HINT = "（请确认地址可从本机访问，路径通常是 /mcp）"
+
+
+def _http_failure_hint(text: str) -> str:
+    """把常见的 HTTP 失败翻译成可操作的提示。"""
+    lowered = text.lower()
+    if "not found" in lowered:
+        return "（端点不存在，请检查路径，自建 server 通常是 /mcp）"
+    if "unauthorized" in lowered:
+        return "（该端点需要鉴权，当前只支持无鉴权 server）"
+    if "forbidden" in lowered:
+        return "（端点拒绝访问，HTTP 403）"
+    return HTTP_PATH_HINT
 
 
 def available() -> bool:
@@ -35,9 +51,44 @@ def available() -> bool:
     return True
 
 
+def _root_exception(exc: BaseException) -> BaseException:
+    """展开 ExceptionGroup，取出真正的原因。
+
+    SDK 的传输跑在 anyio task group 里，连接失败会被包成 ExceptionGroup，
+    直接 str() 只剩一句 "unhandled errors in a TaskGroup"，对定位毫无帮助。
+    """
+    for _ in range(10):
+        inner = getattr(exc, "exceptions", None)
+        if not inner:
+            return exc
+        exc = inner[0]
+    return exc
+
+
 def _brief(exc: BaseException, limit: int = 300) -> str:
-    text = f"{type(exc).__name__}: {exc}".strip()
+    root = _root_exception(exc)
+    text = f"{type(root).__name__}: {root}".strip()
     return text if len(text) <= limit else text[:limit].rstrip() + "…"
+
+
+def _target_for(config: McpServerConfig) -> Any:
+    """把配置翻译成 ``Client`` 能接受的连接目标。
+
+    Client 拿到 URL 字符串时自动走 streamable_http_client，拿到
+    ``StdioServerParameters`` 时拉起子进程。两条路建出来的 Client 行为一致，
+    因此上层的 list_tools / call_tool 不需要区分传输方式。
+    """
+    if config.is_http:
+        return config.url.strip()
+
+    from mcp.client.stdio import StdioServerParameters
+
+    return StdioServerParameters(
+        command=config.command,
+        args=list(config.args),
+        env=dict(config.env) or None,
+        cwd=config.cwd or None,
+    )
 
 
 def _clean_schema(raw: Any) -> dict[str, Any]:
@@ -152,6 +203,8 @@ class McpClientManager:
                 )
             except Exception as exc:  # noqa: BLE001 - 连接失败要能继续下一个
                 status.error = _brief(exc)
+                if config.is_http:
+                    status.error += _http_failure_hint(status.error)
             else:
                 status.connected = True
                 status.tools = infos
@@ -163,24 +216,20 @@ class McpClientManager:
         return statuses
 
     async def _connect(self, config: McpServerConfig) -> list[McpToolInfo]:
-        """在 supervisor 协程里建立一条 stdio 连接。
+        """在 supervisor 协程里建立一条连接。
 
         AsyncExitStack 必须留到关闭时再退出，因此它的 enter 与 exit 都发生在
         同一个 supervisor task 内——这是 anyio 的硬性要求。
         """
         from mcp.client import Client
-        from mcp.client.stdio import StdioServerParameters
 
-        params = StdioServerParameters(
-            command=config.command,
-            args=list(config.args),
-            env=dict(config.env) or None,
-            cwd=config.cwd or None,
-        )
         stack = AsyncExitStack()
         try:
             client = await stack.enter_async_context(
-                Client(params, read_timeout_seconds=float(config.call_timeout))
+                Client(
+                    _target_for(config),
+                    read_timeout_seconds=float(config.call_timeout),
+                )
             )
             result = await client.list_tools()
         except BaseException:

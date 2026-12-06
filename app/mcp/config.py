@@ -1,15 +1,21 @@
-"""MCP server 配置：单条 stdio 连接的可持久化表示。
+"""MCP server 配置：一条连接的可持久化表示。
 
 与 ``core/provider_config.py`` 保持同一套写法：dataclass 承载数据，
 Store 负责 JSON 编解码，界面只读写属性。
 
-第一版只支持 stdio 传输（本机子进程）。``transport`` 字段留在这里是为了
-将来加 Streamable HTTP 时不必改存储格式，界面暂不暴露。
+支持两种传输：
+
+- ``stdio``：由客户端拉起本机子进程，靠 stdin/stdout 通信，需要 command + args
+- ``http``：连一个已在运行的 Streamable HTTP 端点，只需要 url
+
+http 分支只面向内网或自建的**无鉴权** server：不携带自定义请求头，
+也不处理 OAuth 授权流程。需要 Bearer token 的托管服务暂不支持。
 """
 
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from dataclasses import dataclass, field
 
@@ -17,8 +23,12 @@ DEFAULT_TIMEOUT_SECONDS = 120
 MIN_TIMEOUT_SECONDS = 5
 MAX_TIMEOUT_SECONDS = 3600
 
-# 目前只实现了 stdio；其它取值会被 from_dict 归一到 stdio
 TRANSPORT_STDIO = "stdio"
+TRANSPORT_HTTP = "http"
+TRANSPORTS = (TRANSPORT_STDIO, TRANSPORT_HTTP)
+
+# 只认 http/https，避免把 localhost:8000 这种缺协议头的写法当合法地址
+_URL_PATTERN = re.compile(r"^https?://\S+$", re.IGNORECASE)
 
 
 def _as_int(value: object, default: int) -> int:
@@ -53,10 +63,12 @@ class McpServerConfig:
 
     id           稳定唯一标识，工具命名与调用都靠它定位连接
     name         展示名，同时参与工具名前缀（会被清洗成合法标识符）
-    command      启动 server 的可执行文件，例如 npx / uvx / python
-    args         传给 command 的参数，每项独立成行
-    env          额外环境变量，与当前进程环境合并
-    cwd          子进程工作目录；留空表示继承应用进程的当前目录
+    transport    传输方式：stdio 或 http
+    command      启动 server 的可执行文件，例如 npx / uvx / python（仅 stdio）
+    args         传给 command 的参数，每项独立成行（仅 stdio）
+    env          额外环境变量，与当前进程环境合并（仅 stdio）
+    cwd          子进程工作目录；留空表示继承应用进程的当前目录（仅 stdio）
+    url          Streamable HTTP 端点地址，例如 http://127.0.0.1:8000/mcp（仅 http）
     enabled      关掉后不连接，也不暴露任何工具
     auto_approve 该 server 的工具免审批；默认关闭，因为它绕过了工作区路径沙箱
     timeout      单次调用的超时秒数
@@ -68,6 +80,7 @@ class McpServerConfig:
     args: list[str] = field(default_factory=list)
     env: dict[str, str] = field(default_factory=dict)
     cwd: str = ""
+    url: str = ""
     enabled: bool = True
     auto_approve: bool = False
     timeout: int = DEFAULT_TIMEOUT_SECONDS
@@ -77,10 +90,12 @@ class McpServerConfig:
     def create(
         cls,
         name: str,
-        command: str,
+        command: str = "",
         args: list[str] | None = None,
         env: dict[str, str] | None = None,
         cwd: str = "",
+        url: str = "",
+        transport: str = TRANSPORT_STDIO,
         enabled: bool = True,
         auto_approve: bool = False,
         timeout: int = DEFAULT_TIMEOUT_SECONDS,
@@ -92,14 +107,23 @@ class McpServerConfig:
             args=list(args or []),
             env=dict(env or {}),
             cwd=cwd,
+            url=url,
             enabled=enabled,
             auto_approve=auto_approve,
             timeout=timeout,
+            transport=transport if transport in TRANSPORTS else TRANSPORT_STDIO,
         )
 
     @property
     def label(self) -> str:
-        return self.name.strip() or self.command.strip() or "(未命名)"
+        for value in (self.name, self.command, self.url):
+            if value.strip():
+                return value.strip()
+        return "(未命名)"
+
+    @property
+    def is_http(self) -> bool:
+        return self.transport == TRANSPORT_HTTP
 
     @property
     def call_timeout(self) -> int:
@@ -107,9 +131,19 @@ class McpServerConfig:
         return max(MIN_TIMEOUT_SECONDS, min(self.timeout, MAX_TIMEOUT_SECONDS))
 
     def validate(self) -> None:
-        """保存前的校验。只检查结构性问题，不验证命令是否真的能跑。"""
+        """保存前的校验。只检查结构性问题，不验证端点是否真的可达。"""
         if not self.name.strip():
             raise ValueError("server 名称不能为空")
+        if self.is_http:
+            target = self.url.strip()
+            if not target:
+                raise ValueError(f"[{self.label}] 缺少 server 地址")
+            if not _URL_PATTERN.match(target):
+                raise ValueError(
+                    f"[{self.label}] 地址需以 http:// 或 https:// 开头，例如 "
+                    "http://127.0.0.1:8000/mcp"
+                )
+            return
         if not self.command.strip():
             raise ValueError(f"[{self.label}] 缺少启动命令")
 
@@ -117,18 +151,23 @@ class McpServerConfig:
         return {
             "id": self.id,
             "name": self.name,
+            "transport": self.transport,
             "command": self.command,
             "args": list(self.args),
             "env": dict(self.env),
             "cwd": self.cwd,
+            "url": self.url,
             "enabled": self.enabled,
             "auto_approve": self.auto_approve,
             "timeout": self.timeout,
-            "transport": TRANSPORT_STDIO,
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, object]) -> "McpServerConfig":
+        # 旧配置没有 transport 字段，一律按 stdio 处理；非法取值同样归一
+        transport = str(data.get("transport") or TRANSPORT_STDIO)
+        if transport not in TRANSPORTS:
+            transport = TRANSPORT_STDIO
         return cls(
             id=str(data.get("id") or uuid.uuid4().hex),
             name=str(data.get("name", "")),
@@ -136,10 +175,11 @@ class McpServerConfig:
             args=_as_str_list(data.get("args", [])),
             env=_as_str_dict(data.get("env", {})),
             cwd=str(data.get("cwd", "")),
+            url=str(data.get("url", "")),
             enabled=bool(data.get("enabled", True)),
             auto_approve=bool(data.get("auto_approve", False)),
             timeout=_as_int(data.get("timeout", DEFAULT_TIMEOUT_SECONDS), DEFAULT_TIMEOUT_SECONDS),
-            transport=TRANSPORT_STDIO,
+            transport=transport,
         )
 
 
