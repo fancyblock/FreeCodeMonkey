@@ -33,7 +33,7 @@ from .prompts import PROMPTS
 from .tools import Workspace
 from .usage import TokenUsage, message_usage
 
-MAX_STEPS = 200
+MAX_STEPS = 300
 HISTORY_LIMIT = 40
 EVENT_PREVIEW_CHARS = 500
 # 上下文预算按 token 计，与界面进度条同一标尺。留成窗口的比例而不是固定值，
