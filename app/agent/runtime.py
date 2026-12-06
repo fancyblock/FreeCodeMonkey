@@ -36,7 +36,15 @@ from .usage import TokenUsage, message_usage
 MAX_STEPS = 200
 HISTORY_LIMIT = 40
 EVENT_PREVIEW_CHARS = 500
-CONTEXT_CHAR_BUDGET = 40_000
+# 上下文预算按 token 计，与界面进度条同一标尺。留成窗口的比例而不是固定值，
+# 窗口小的模型（本地 32k）不会被压得太狠，窗口大的模型（200k）也不会白白浪费。
+CONTEXT_BUDGET_RATIO = 0.7
+CONTEXT_TOKEN_BUDGET = int(DEFAULT_CONTEXT_WINDOW * CONTEXT_BUDGET_RATIO)
+# 兜底硬上限（字符）：estimate_tokens 会低估 base64、压缩过的 JS、非 CJK 的非拉丁文字，
+# 所以再按「预算 token × 最坏字符/token 比」压一道。正常内容永远碰不到它。
+CONTEXT_CHARS_PER_TOKEN_WORST = 2
+CONTEXT_CHAR_CEILING = CONTEXT_TOKEN_BUDGET * CONTEXT_CHARS_PER_TOKEN_WORST
+# 字符只用于兜底裁剪的保留量，不参与预算判定。
 COMPACT_KEEP_CHARS = 4_000
 COMPACT_PLACEHOLDER = "（早前工具输出已省略"
 
@@ -74,7 +82,7 @@ def trim_history(messages: list[BaseMessage], limit: int = HISTORY_LIMIT) -> lis
 
 
 def message_chars(message: BaseMessage) -> int:
-    """估算一条消息占用的字符数：正文 + AIMessage 的工具参数。"""
+    """一条消息的字符数，只服务于字符兜底上限，不参与预算判定。"""
     size = len(content_text(message.content))
     for call in getattr(message, "tool_calls", None) or []:
         args = call.get("args") if isinstance(call, dict) else None
@@ -116,6 +124,12 @@ def message_tokens(message: BaseMessage) -> float:
     return total
 
 
+def budget_for_window(window_tokens: int, ratio: float = CONTEXT_BUDGET_RATIO) -> int:
+    """由模型上下文窗口推导单次请求的 token 预算。"""
+    window = window_tokens if window_tokens > 0 else DEFAULT_CONTEXT_WINDOW
+    return max(int(window * ratio), 1)
+
+
 def _placeholder(size: int) -> str:
     return f"{COMPACT_PLACEHOLDER}：原 {size} 字符。需要时请重新调用相应工具。）"
 
@@ -132,23 +146,30 @@ def _clip_middle(text: str, limit: int = COMPACT_KEEP_CHARS) -> str:
 
 def compact_messages(
     messages: list[BaseMessage],
-    budget: int = CONTEXT_CHAR_BUDGET,
+    budget: float = CONTEXT_TOKEN_BUDGET,
+    char_ceiling: int = CONTEXT_CHAR_CEILING,
 ) -> list[BaseMessage]:
-    """把消息正文压到字符预算内：只替换工具输出，不删除任何消息。
+    """把消息正文压到预算内：只替换工具输出，不删除任何消息。
 
-    保留全部消息与顺序，因此 tool_calls / ToolMessage 的配对始终合法。
-    第一遍从最旧的工具结果开始替换成占位行；仍超预算时再对较新的
+    预算与界面进度条用同一个估算函数（estimate_tokens）度量，避免两套标尺
+    互相打架。字符上限是兜底：token 估算对 base64、压缩过的 JS 会低估，
+    此时靠它拦住。保留全部消息与顺序，因此 tool_calls / ToolMessage 的配对
+    始终合法。第一遍从最旧的工具结果开始替换成占位行；仍超限时再对较新的
     工具结果做头尾裁剪。被省略的输出可以靠模型重新调用工具取回。
     """
-    if budget <= 0:
+    if budget <= 0 and char_ceiling <= 0:
         return messages
-    total = sum(message_chars(message) for message in messages)
-    if total <= budget:
+    # 任一上限 <= 0 视为该维度不设限；两者都有值时各自独立生效
+    token_limit = budget if budget > 0 else float("inf")
+    ceiling = char_ceiling if char_ceiling > 0 else float("inf")
+    total = sum(message_tokens(message) for message in messages)
+    chars = sum(message_chars(message) for message in messages)
+    if total <= token_limit and chars <= ceiling:
         return messages
 
     compacted = list(messages)
     for index, message in enumerate(compacted):
-        if total <= budget:
+        if total <= token_limit and chars <= ceiling:
             break
         if not isinstance(message, ToolMessage):
             continue
@@ -156,18 +177,20 @@ def compact_messages(
         if text.startswith(COMPACT_PLACEHOLDER):
             continue
         placeholder = _placeholder(len(text))
-        saving = len(text) - len(placeholder)
-        if saving <= 0:
+        saving_tokens = estimate_tokens(text) - estimate_tokens(placeholder)
+        saving_chars = len(text) - len(placeholder)
+        if saving_tokens <= 0 and saving_chars <= 0:
             continue
         compacted[index] = ToolMessage(
             content=placeholder,
             tool_call_id=message.tool_call_id,
             name=getattr(message, "name", None),
         )
-        total -= saving
+        total -= saving_tokens
+        chars -= saving_chars
 
     for index, message in enumerate(compacted):
-        if total <= budget:
+        if total <= token_limit and chars <= ceiling:
             break
         if not isinstance(message, ToolMessage):
             continue
@@ -175,14 +198,17 @@ def compact_messages(
         if text.startswith(COMPACT_PLACEHOLDER):
             continue
         clipped = _clip_middle(text)
-        if len(clipped) >= len(text):
+        saving_tokens = estimate_tokens(text) - estimate_tokens(clipped)
+        saving_chars = len(text) - len(clipped)
+        if saving_tokens <= 0 and saving_chars <= 0:
             continue
         compacted[index] = ToolMessage(
             content=clipped,
             tool_call_id=message.tool_call_id,
             name=getattr(message, "name", None),
         )
-        total -= len(text) - len(clipped)
+        total -= saving_tokens
+        chars -= saving_chars
 
     return compacted
 
@@ -238,8 +264,9 @@ class AgentRuntime:
         approval: ApprovalChannel,
         max_steps: int = MAX_STEPS,
         mode: str = "build",
-        context_budget: int = CONTEXT_CHAR_BUDGET,
+        context_budget: int | None = None,
         context_window: int = DEFAULT_CONTEXT_WINDOW,
+        context_char_ceiling: int | None = None,
     ) -> None:
         if mode not in PROMPTS:
             raise ValueError(f"未知的 agent 模式：{mode}，可选：{'、'.join(PROMPTS)}")
@@ -248,8 +275,19 @@ class AgentRuntime:
         self._approval = approval
         self._max_steps = max_steps
         self._mode = mode
-        self._context_budget = context_budget
         self._context_window = context_window if context_window > 0 else DEFAULT_CONTEXT_WINDOW
+        # 预算默认随窗口推导，显式传入时才覆盖（测试与将来的设置项用得上）
+        self._context_budget = (
+            int(context_budget)
+            if context_budget is not None and context_budget > 0
+            else budget_for_window(self._context_window)
+        )
+        # 字符兜底跟随生效预算走，显式覆盖预算时上限也一起缩放
+        self._context_char_ceiling = (
+            int(context_char_ceiling)
+            if context_char_ceiling is not None and context_char_ceiling > 0
+            else self._context_budget * CONTEXT_CHARS_PER_TOKEN_WORST
+        )
         self._cancelled = False
         # 本轮改动了哪些文件：开始执行第一个写/命令工具前拍快照，run() 结束时结算
         self._baseline: dict[str, tuple[int, int]] | None = None
@@ -270,6 +308,16 @@ class AgentRuntime:
     def usage(self) -> TokenUsage:
         """本轮模型的 token 用量（输入 / 输出各是各次调用的累加）。"""
         return TokenUsage(**self._usage.to_dict())
+
+    @property
+    def context_budget(self) -> int:
+        """本次请求生效的 token 预算：默认随窗口推导，调用方可显式覆盖。"""
+        return self._context_budget
+
+    @property
+    def context_char_ceiling(self) -> int:
+        """随预算缩放的字符兜底上限，防止 token 估算低估时突破窗口。"""
+        return self._context_char_ceiling
 
     def cancel(self) -> None:
         """请求停止：只在两个步骤之间生效，不打断正在执行的命令。"""
@@ -313,8 +361,10 @@ class AgentRuntime:
 
                 emit(AgentEvent(E.STEP, step=step, text=f"第 {step} 步"))
 
-                # 每步调用模型前按字符预算压缩旧工具输出，避免单轮任务撑爆上下文
-                messages = compact_messages(messages, self._context_budget)
+                # 每步调用模型前按 token 预算压缩旧工具输出，字符上限兜底估算低估
+                messages = compact_messages(
+                    messages, self._context_budget, self._context_char_ceiling
+                )
                 used_tokens = base_tokens + sum(message_tokens(m) for m in messages)
                 emit(
                     AgentEvent(

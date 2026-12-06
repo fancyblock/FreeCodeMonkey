@@ -21,11 +21,15 @@ from pydantic import Field
 from app.agent import AgentRuntime, ApprovalDecision, ApprovalRequest, Tool, Workspace
 from app.agent import events as E
 from app.agent.tools import DANGER_WRITE
+from app.constants import DEFAULT_CONTEXT_WINDOW
 from app.agent.runtime import (
     COMPACT_KEEP_CHARS,
+    CONTEXT_CHAR_CEILING,
+    budget_for_window,
     compact_messages,
     estimate_tokens,
     message_chars,
+    message_tokens,
 )
 
 
@@ -189,7 +193,7 @@ class AgentLoopTest(unittest.TestCase):
         for index in range(3):
             messages.extend(self._tool_round(index, 8_000))
 
-        compacted = compact_messages(messages, budget=10_000)
+        compacted = compact_messages(messages, budget=3_000)
 
         self.assertEqual(len(compacted), len(messages))
         tools = [m for m in compacted if isinstance(m, ToolMessage)]
@@ -197,14 +201,14 @@ class AgentLoopTest(unittest.TestCase):
         self.assertTrue(tools[1].content.startswith("（早前工具输出已省略"))
         self.assertEqual(tools[2].content, "x" * 8_000)
         self.assertEqual([m.tool_call_id for m in tools], ["c0", "c1", "c2"])
-        self.assertLessEqual(sum(message_chars(m) for m in compacted), 10_000)
+        self.assertLessEqual(sum(message_tokens(m) for m in compacted), 3_000)
 
     def test_compact_messages_keeps_tool_pairing(self) -> None:
         messages: list = [HumanMessage(content="任务")]
         for index in range(3):
             messages.extend(self._tool_round(index, 8_000))
 
-        compacted = compact_messages(messages, budget=10_000)
+        compacted = compact_messages(messages, budget=3_000)
         call_ids = {
             call["id"]
             for message in compacted
@@ -228,17 +232,57 @@ class AgentLoopTest(unittest.TestCase):
             ]
         )
         runtime = AgentRuntime(
-            model, self.workspace, AllowAll(), context_budget=20_000
+            model,
+            self.workspace,
+            AllowAll(),
+            context_budget=6_000,
+            # 用例只验证 token 预算生效，把字符兜底放大到不会先触发
+            context_char_ceiling=100_000,
         )
         result = runtime.run("把 big.txt 读三遍", [], self.events.append)
 
-        self.assertLessEqual(sum(message_chars(m) for m in result), 20_000)
+        self.assertLessEqual(sum(message_tokens(m) for m in result), 6_000)
         tools = [m for m in result if isinstance(m, ToolMessage)]
         self.assertEqual(len(tools), 3)
         self.assertTrue(
             any(str(m.content).startswith("（早前工具输出已省略") for m in tools)
         )
         self.assertGreater(len(str(tools[-1].content)), COMPACT_KEEP_CHARS)
+
+    def test_budget_derives_from_context_window(self) -> None:
+        runtime = AgentRuntime(
+            ScriptedChatModel(), self.workspace, AllowAll(), context_window=32_768
+        )
+        self.assertEqual(runtime.context_budget, budget_for_window(32_768))
+        self.assertEqual(runtime.context_budget, int(32_768 * 0.7))
+        self.assertEqual(runtime.context_char_ceiling, runtime.context_budget * 2)
+
+    def test_explicit_budget_wins_over_window(self) -> None:
+        runtime = AgentRuntime(
+            ScriptedChatModel(),
+            self.workspace,
+            AllowAll(),
+            context_budget=1_000,
+            context_window=200_000,
+        )
+        self.assertEqual(runtime.context_budget, 1_000)
+        self.assertEqual(runtime.context_char_ceiling, 2_000)
+
+    def test_char_ceiling_catches_underestimated_tokens(self) -> None:
+        messages: list = [HumanMessage(content="任务")]
+        for index in range(3):
+            messages.extend(self._tool_round(index, 8_000))
+
+        # token 预算故意放大到不会触发，只让字符兜底生效
+        compacted = compact_messages(messages, budget=1_000_000, char_ceiling=10_000)
+
+        self.assertLessEqual(sum(message_chars(m) for m in compacted), 10_000)
+        tools = [m for m in compacted if isinstance(m, ToolMessage)]
+        self.assertTrue(tools[0].content.startswith("（早前工具输出已省略"))
+        self.assertEqual(tools[2].content, "x" * 8_000)
+
+    def test_default_char_ceiling_scales_with_window(self) -> None:
+        self.assertEqual(CONTEXT_CHAR_CEILING, int(DEFAULT_CONTEXT_WINDOW * 0.7) * 2)
 
     # ---- 上下文占用事件 ----
     def test_estimate_tokens_handles_cjk(self) -> None:
