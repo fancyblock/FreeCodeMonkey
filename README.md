@@ -28,6 +28,9 @@
 - **MCP 工具**：在「编辑 → 设置 → MCP Server」里配置 MCP server（stdio 或
   Streamable HTTP），它提供的工具会以 `mcp__<server>__<tool>` 的名字交给模型，
   调用同样要你确认。Plan 模式不暴露 MCP 工具；完全信任的 server 可以关掉逐次确认。
+- **Skills**：把 `SKILL.md` 技能包放进工作区 `.free-code-monkey/skills/` 或用户级目录。
+  启动时只把「名称 + 一句话描述」交给模型；模型判断任务匹配时才用 `use_skill` 读取完整指令，
+  需要规范文档再用 `read_skill_file` 读附属文件。在「编辑 → 设置 → Skills」启停、预览与重新扫描。
 - 每次工具调用都以步骤行形式出现在对话区，你能看清它在做什么。
 - **本轮文件修改**：这一轮改过文件（`edit_file` 写入、或 `run_command` 生成/删除的），
   结束时会在对话最后列出清单：新建 / 修改 / 删除的路径与行数变化。整轮没动过文件就不显示。
@@ -69,15 +72,20 @@ app/
 │   ├── bridge.py                异步循环线程 + 常驻协程：把异步 SDK 桥成同步调用
 │   ├── client.py                连接管理、工具清单、同步 call_tool
 │   └── tools.py                 MCP 工具 → agent Tool（命名、审批、结果前缀）
+├── skills/                      ★ SKILL.md 技能包（与界面无关）
+│   ├── loader.py                frontmatter 解析、双层发现、受限资源读取
+│   ├── catalog.py               生成注入系统提示词的清单
+│   ├── tools.py                 use_skill / read_skill_file 两个只读工具
+│   └── registry.py              双层合并、同名覆盖、禁用状态与刷新
 ├── agent/                       ★ 编程智能体（不依赖 Qt，可无界面运行）
 │   ├── events.py                事件定义（步骤/工具/结果/结束）
 │   ├── approval.py              审批协议 + 测试用放行/拒绝通道
 │   ├── changes.py               一轮任务的文件改动（快照差异 + edit_file 行数）
 │   ├── usage.py                 读取模型回报的 token 用量，缺省时按字符估算
-│   ├── tools.py                 8 个工具与工作区路径约束
+│   ├── tools.py                 8 个内置工具与工作区路径约束（含应用数据目录写保护）
 │   ├── syntax.py                tree-sitter 解析：outline/read_symbol/syntax_check
-│   ├── prompts.py               系统提示词（行为纪律）
-│   └── runtime.py               ReAct 循环
+│   ├── prompts.py               系统提示词（行为纪律 + Skills 使用约定）
+│   └── runtime.py               ReAct 循环（skill 清单注入 + 不可压缩指令）
 ├── workers/task_worker.py       通用异步任务封装（QThread）
 └── ui/
     ├── main_window.py           装配：工作区 + Provider + 事件渲染
@@ -92,7 +100,7 @@ app/
     ├── export.py                会话导出为 Markdown
     ├── widgets/                 对话视图（含步骤流）、文件树、会话列表、提示词列表、
     │                            输入区（含危险操作确认卡）
-    └── dialogs/                 Provider 设置、文件预览
+    └── dialogs/                 Provider / MCP / Skills 设置页、文件预览
 ```
 
 #### 界面与主题
@@ -142,6 +150,9 @@ app/
 后三个工具基于 tree-sitter，**只解析 Python**，属于语法级信息：没有类型推导，
 也没有跨文件引用索引。结果是结构化行号，不会把整份文件塞进上下文。
 
+有可用 skill 时还会注入 `use_skill` 与 `read_skill_file` 两个只读工具（免审批，
+Plan 模式同样可用），详见下节。
+
 #### MCP 工具
 
 在「编辑 → 设置 → MCP Server」里添加 server，支持两种传输：
@@ -170,6 +181,61 @@ Bearer token 的托管服务暂不支持。点「测试连接」会真的连一�
   不会反复往一个死掉的连接里投任务；
 - 工具清单在连接时读一次，server 运行中新增的工具要重连才可见。
 
+#### Skills
+
+采用 Claude Code / WorkBuddy 生态的 `SKILL.md` 目录格式，可直接复用现成的技能包：
+
+```
+<skill 目录>/<name>/
+├── SKILL.md            # 必需：YAML frontmatter + Markdown 正文
+└── references/         # 可选：按需读取的规范、模板等文本文件
+```
+
+```markdown
+---
+name: code-review
+description: 提交前的代码审查清单，涉及改动评审时使用
+---
+
+## 步骤
+1. 先读 references/checklist.md
+2. 逐项检查改动并给出结论
+```
+
+frontmatter 必需 `name`（小写字母/数字/连字符，且必须与目录名一致）与 `description`；
+解析器是零依赖的受限实现，只认标量与简单列表，不执行任何代码。解析失败的目录
+不会拖垮其它 skill，设置页会列出具体原因。
+
+**两层目录**：工作区级 `<工作区>/.free-code-monkey/skills/` 与用户级
+`%APPDATA%/FreeCodeMonkey/FreeCodeMonkey/skills/`（由「打开用户级目录」按钮创建）。
+同名时工作区级覆盖用户级。工作区级与会话文件同处应用数据目录，该目录被 `.gitignore`
+与 `SKIP_DIRS` 排除，因此 skill 不随 git 共享，`list_dir` / `grep` / 文件树 / 本轮改动清单
+都看不到它——技能内容请到「编辑 → 设置 → Skills」页预览。
+
+**三层按需加载**：系统提示词只放清单（名称 + 一句话描述）→ 模型判断匹配时调
+`use_skill(name)` 取回正文与附属文件清单 → 需要时用 `read_skill_file(skill, path)`
+读取具体文件。两个工具只读、免审批，Plan 模式也能用；路径按 skill 根目录 resolve
+后校验，拒绝 `..`、绝对路径与符号链接逃逸，只放行文本类文件。
+
+| 限额 | 值 |
+|---|---|
+| 清单 | 50 项 / 8000 字符，单条描述 200 字符 |
+| 单篇正文 | 20k 字符（超出截断并提示） |
+| 单轮激活 | 3 篇 |
+| 单个资源 | 512KB / 20k 字符 |
+
+技能正文与其资源在上下文压缩中被标记为**不可压缩**：长任务里普通工具输出会被
+按预算替换成占位符，技能指令则始终保留，避免执行到一半「忘了」规范。同理，这两个
+工具的结果也不走 `Workspace` 的 12000 字符统一截断（否则中段会被永久切掉），
+改由上表的长度限额负责。
+
+在「编辑 → 设置 → Skills」可以勾选启停、只读预览正文、重新扫描、打开两个目录。
+启停状态存在应用配置里（`skills/disabled_json`），改动在下一轮任务生效。
+工作区切换会自动重扫工作区级目录。
+
+> SKILL.md 正文等同系统提示词，只放你信任的技能包。`scripts/` 首期只列出、不执行，
+> frontmatter 里的 `allowed-tools` 首期解析但不生效——skill 不能放宽审批或越过 Plan 只读。
+
 #### 安全边界
 
 - **路径限制**：所有路径解析后必须落在工作区内，越界直接返回错误文本，不会执行。
@@ -182,6 +248,12 @@ Bearer token 的托管服务暂不支持。点「测试连接」会真的连一�
 - **拒绝可反馈**：拒绝结果会作为工具消息回灌，模型知道被拒并会换方案，而不是假装成功。
 - **输出截断**：工具返回最长 12000 字符，grep 最多 80 行，避免撑爆上下文。
 - **超时**：命令默认 60 秒、上限 600 秒，超时强制终止。
+- **Skill 只读且不可自改**：`use_skill` / `read_skill_file` 免审批，但资源路径按 skill 根目录
+  resolve 后校验越界，只放行文本类文件；`edit_file` 拒绝写 `.free-code-monkey/`，
+  避免模型改写自己的 skill（提示词自修改）且改动不进清单。`run_command` 仍能写该目录，
+  由审批确认兜住。
+- **不可压缩内容有预算代价**：技能正文与资源不参与 `compact_messages` 的裁剪，
+  占用固定预算，因此设了清单、正文、激活数与资源大小四道上表所列限额。
 
 没有沙箱：`run_command` 的能力等同于你在终端里的权限。审批确认是唯一的闸门。
 
@@ -223,6 +295,9 @@ python -m venv .venv
 6. 要用 MCP server：进「编辑 → 设置 → MCP Server」添加。stdio 填名称、启动命令、
    每行一个参数；HTTP 只需名称与端点地址。点「测试连接」确认能读到工具，再点「完成」。
    主窗口会在后台连接，状态栏会报连上几个服务、共多少工具。
+7. 要用 skill：进「编辑 → 设置 → Skills」，点「打开工作区目录」或「打开用户级目录」，
+   把技能包（含 `SKILL.md`）放进对应的 `skills/` 文件夹，回到设置页点「重新扫描」。
+   勾选框控制启用，右侧可预览正文；状态栏会报当前可用数量。
 
 会话跟着工作区走：每个工作区目录下有一个 `.free-code-monkey/sessions.json`，
 只装这个目录的会话。把项目目录拷走、备份或换台机器，记录就一起带过去了；
@@ -252,7 +327,11 @@ python -m venv .venv
 .venv\Scripts\python.exe tests\test_mcp_http.py      # HTTP 传输：配置校验、真实端点连接与失败提示
 .venv\Scripts\python.exe tests\test_mcp_tools.py     # MCP 工具适配：命名、审批属性、结果前缀
 .venv\Scripts\python.exe tests\test_mcp_settings.py  # 设置页：页签、字段切换、校验拦截与落盘
+.venv\Scripts\python.exe tests\test_mcp_window.py      # 设置变更后重连、窗口状态栏
 .venv\Scripts\python.exe tests\test_mcp_end_to_end.py # 端到端：模型调用 MCP 工具
+.venv\Scripts\python.exe tests\test_skills.py         # Skills：frontmatter、双层发现、路径越界、清单与工具
+.venv\Scripts\python.exe tests\test_skills_runtime.py # 清单注入、pinned 豁免、假模型端到端、写保护
+.venv\Scripts\python.exe tests\test_skills_settings.py # 设置页：启停落盘、重扫、错误显示、工作区重扫
 ```
 
 `test_ui_run.py` 里唯一被替换的是模型，线程、跨线程信号、确认卡交互、事件渲染都是真的。
@@ -268,6 +347,13 @@ python -m venv .venv
 - 只有语法级理解：没有 LSP，不支持跳转定义、跨文件引用分析或类型推导；
   tree-sitter 目前只接了 Python（加语言只需在 `syntax.py` 的 `GRAMMARS` 里登记）。
 - `langgraph` 已在依赖中但未使用，保留给将来需要多 agent 或断点续跑时替换 `runtime.py`。
+- Skills 的 frontmatter 解析器只支持标量与简单列表；嵌套映射、锚点等复杂 YAML 会被判为不可用，
+  需要完整兼容时再引入 `PyYAML`。`scripts/` 不执行，`allowed-tools` 不生效，用户显式选择
+  skill 与关键词自动匹配尚未实现（后续迭代）。
+- Skill 目录在 `.free-code-monkey/` 内，被 `.gitignore` 忽略：默认不随 git 共享。
+  要团队共享需在目标项目的 `.gitignore` 里把 `.free-code-monkey/` 改成
+  `.free-code-monkey/*`，再加 `!.free-code-monkey/skills/` 与
+  `!.free-code-monkey/skills/**` 两条例外。
 - MCP 支持 stdio 与 Streamable HTTP 两种传输。HTTP 分支只面向无鉴权端点：不发送
   自定义请求头，也没有 OAuth 授权流程，需要令牌的托管服务用不了。装 `mcp` 依赖时
   如果本机 pip 源没同步到该包，需要临时指定官方源：

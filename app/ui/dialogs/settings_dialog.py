@@ -1,7 +1,8 @@
-"""设置对话框：管理 LLM Provider 与 MCP Server。
+"""设置对话框：管理 LLM Provider、MCP Server 与 Skills。
 
-两个页签互不影响：Provider 页在「完成」时保存当前表单，
-MCP 页在「完成」时整体校验并落盘。任一侧校验失败都不关闭窗口。
+三个页签互不影响：Provider 页在「完成」时保存当前表单，
+MCP 页在「完成」时整体校验并落盘，Skills 页在「完成」时保存启用状态。
+任一侧校验失败都不关闭窗口。
 """
 
 from __future__ import annotations
@@ -31,7 +32,9 @@ from app.core import (
     get_spec,
 )
 from app.mcp import McpClientManager
+from app.skills import SkillRegistry
 from app.ui.dialogs.mcp_page import McpPage
+from app.ui.dialogs.skills_page import SkillsPage, registry_for
 from app.ui.theme import set_state
 from app.workers import run_in_thread
 
@@ -45,11 +48,13 @@ class SettingsDialog(QDialog):
         mcp_manager: McpClientManager,
         settings: Settings,
         parent: QWidget | None = None,
+        registry: SkillRegistry | None = None,
     ) -> None:
         super().__init__(parent)
         self._manager = manager
         self._mcp_manager = mcp_manager
         self._settings = settings
+        self._registry = registry or registry_for(settings)
         self._field_edits: dict[str, QLineEdit] = {}
         self._editing_id: str = ""
         self._active_handles: list = []
@@ -67,6 +72,8 @@ class SettingsDialog(QDialog):
         self._tabs.addTab(self._build_provider_page(), "LLM Provider")
         self._mcp_page = McpPage(self._settings, self._mcp_manager, self)
         self._tabs.addTab(self._mcp_page, "MCP Server")
+        self._skills_page = SkillsPage(self._settings, self._registry, self)
+        self._tabs.addTab(self._skills_page, "Skills")
 
         self._done_button = QPushButton("完成")
         self._done_button.clicked.connect(self.accept)
@@ -269,11 +276,17 @@ class SettingsDialog(QDialog):
         config.values.update(self._collect_form_values())
 
     def accept(self) -> None:
-        """保存两个页签的内容；任一侧校验失败就留在对话框里。"""
+        """保存三个页签的内容；任一侧校验失败就留在对话框里。"""
         error = self._mcp_page.commit()
         if error:
             self._tabs.setCurrentWidget(self._mcp_page)
             self._mcp_page.show_error(f"请先修正：{error}")
+            return
+
+        error = self._skills_page.commit()
+        if error:
+            self._tabs.setCurrentWidget(self._skills_page)
+            self._skills_page.show_error(f"请先修正：{error}")
             return
 
         if self._editing_id:

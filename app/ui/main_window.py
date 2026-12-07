@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Callable
 
 from langchain_core.messages import BaseMessage
-from PyQt6.QtCore import Qt, pyqtSlot
+from PyQt6.QtCore import QStandardPaths, Qt, pyqtSlot
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
     QComboBox,
@@ -51,6 +51,8 @@ from app.core import (
 )
 from app.mcp import McpClientManager, McpServerStore
 from app.mcp.tools import build_mcp_tools
+from app.skills import SkillRegistry, parse_disabled
+from app.skills.loader import SKILLS_DIR_NAME
 from app.ui import attention, sound
 from app.ui.agent_bridge import AgentBridge
 from app.ui.dialogs import FilePreviewDialog, SettingsDialog
@@ -126,6 +128,16 @@ class MainWindow(QMainWindow):
         self._mcp_handle = None
         # 连接进行中又改了配置：等这一轮结束后再按新配置重连
         self._mcp_dirty = False
+        # Skills：两层目录的扫描结果，提交任务时才生成清单与只读工具。
+        # 用户级目录与会话存储共用 AppDataLocation，保持路径口径一致。
+        user_skills_dir = Path(
+            QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
+        ) / SKILLS_DIR_NAME
+        self._skills = SkillRegistry(
+            self._workspace_root,
+            user_dir=user_skills_dir,
+            disabled=parse_disabled(settings.disabled_skills_json),
+        )
 
         self._chat_view = ChatView()
         self._prompt_input = PromptInput()
@@ -146,6 +158,11 @@ class MainWindow(QMainWindow):
         self._restore_sessions()
         # MCP server 冷启动可能要几秒：放后台连，窗口先出来
         self._start_mcp()
+        self.statusBar().showMessage(
+            f"Skills：{len(self._skills.enabled)} 个可用"
+            + (f"，{len(self._skills.issues)} 项未能加载" if self._skills.issues else ""),
+            6000,
+        )
 
     # ---- 构建 ----
     def _build_ui(self) -> None:
@@ -441,6 +458,10 @@ class MainWindow(QMainWindow):
         self._remember_workspace(root)
         self._sync_workspace_combo()
         self._file_tree.set_root(root)
+        self._skills.refresh(
+            workspace_root=root,
+            disabled=parse_disabled(self._settings.disabled_skills_json),
+        )
         self._files_changed = False
         # 换工作区就换存储：会话文件在那个目录里，跟当前工作区一一对应
         self._session_store = self._store_factory(root)
@@ -448,7 +469,9 @@ class MainWindow(QMainWindow):
         # 进入时不写盘：目标工作区的 active 在它上次被切走时就存过了
         self._load_workspace_sessions()
         # 只写在状态栏：对话区现在装的是这个工作区自己的会话，别往里塞无关记录
-        self.statusBar().showMessage(f"工作区已切换到 {root}")
+        self.statusBar().showMessage(
+            f"工作区已切换到 {root} · Skills {len(self._skills.enabled)} 个可用"
+        )
 
     @pyqtSlot(str)
     def _open_preview(self, rel_path: str) -> None:
@@ -941,11 +964,13 @@ class MainWindow(QMainWindow):
         # Plan 模式一律不注入 MCP 工具：协议里的 readOnlyHint 只是提示，
         # 不能拿它当「只读」的依据。外部工具可能改文件，也绕过路径沙箱。
         mcp_tools = build_mcp_tools(self._mcp, plan_mode=(mode == "plan"))
+        # skill 工具只读、免审批，Plan 模式同样可见；没有 skill 时是空列表
+        skill_tools = self._skills.build_tools()
         try:
             workspace = Workspace(
                 self._workspace_root,
                 read_only=(mode == "plan"),
-                extra_tools=mcp_tools,
+                extra_tools=[*mcp_tools, *skill_tools],
             )
         except ValueError as exc:
             self._chat_view.append_system(f"工作区不可用：{exc}")
@@ -987,6 +1012,7 @@ class MainWindow(QMainWindow):
             bridge,
             mode=mode,
             context_window=config.context_window,
+            skill_catalog=self._skills.catalog_text(),
         )
         self._bridge = bridge
         self._runtime = runtime
@@ -1233,9 +1259,15 @@ class MainWindow(QMainWindow):
 
     def _open_settings(self) -> None:
         before = self._settings.mcp_servers_json
-        dialog = SettingsDialog(self._manager, self._mcp, self._settings, self)
+        dialog = SettingsDialog(
+            self._manager, self._mcp, self._settings, self, registry=self._skills
+        )
         dialog.exec()
         self._refresh_providers()
+        # 启停状态或目录内容可能变了：同步一次，下一轮任务即用新清单
+        self._skills.refresh(
+            disabled=parse_disabled(self._settings.disabled_skills_json)
+        )
         # 配置动过就按新配置重连；没动就别白折腾一遍 server
         if self._settings.mcp_servers_json != before:
             self._reload_mcp()

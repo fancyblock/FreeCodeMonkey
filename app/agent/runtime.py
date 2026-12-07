@@ -148,6 +148,7 @@ def compact_messages(
     messages: list[BaseMessage],
     budget: float = CONTEXT_TOKEN_BUDGET,
     char_ceiling: int = CONTEXT_CHAR_CEILING,
+    pinned: set[str] | None = None,
 ) -> list[BaseMessage]:
     """把消息正文压到预算内：只替换工具输出，不删除任何消息。
 
@@ -156,9 +157,14 @@ def compact_messages(
     此时靠它拦住。保留全部消息与顺序，因此 tool_calls / ToolMessage 的配对
     始终合法。第一遍从最旧的工具结果开始替换成占位行；仍超限时再对较新的
     工具结果做头尾裁剪。被省略的输出可以靠模型重新调用工具取回。
+
+    ``pinned`` 里的工具名（按 ToolMessage.name 匹配）不参与压缩：skill 正文
+    是跨多步生效的指令，压成占位符会让模型执行到一半失去规范。代价是这部分
+    内容固定占预算，因此工具侧必须限制正文长度与单轮激活数。
     """
     if budget <= 0 and char_ceiling <= 0:
         return messages
+    pinned_names = set(pinned or ())
     # 任一上限 <= 0 视为该维度不设限；两者都有值时各自独立生效
     token_limit = budget if budget > 0 else float("inf")
     ceiling = char_ceiling if char_ceiling > 0 else float("inf")
@@ -172,6 +178,8 @@ def compact_messages(
         if total <= token_limit and chars <= ceiling:
             break
         if not isinstance(message, ToolMessage):
+            continue
+        if getattr(message, "name", None) in pinned_names:
             continue
         text = content_text(message.content)
         if text.startswith(COMPACT_PLACEHOLDER):
@@ -193,6 +201,8 @@ def compact_messages(
         if total <= token_limit and chars <= ceiling:
             break
         if not isinstance(message, ToolMessage):
+            continue
+        if getattr(message, "name", None) in pinned_names:
             continue
         text = content_text(message.content)
         if text.startswith(COMPACT_PLACEHOLDER):
@@ -227,6 +237,10 @@ def summarize_call(tool_name: str, args: dict[str, Any]) -> str:
         server = parts[1] if len(parts) > 1 else "mcp"
         detail = clip_text(json.dumps(args, ensure_ascii=False), 90)
         return f"MCP:{server} · {detail}"
+    if tool_name == "use_skill":
+        return f"Skill: {args.get('name', '')}"
+    if tool_name == "read_skill_file":
+        return f"Skill: {args.get('skill', '')} · {args.get('path', '')}"
     if tool_name == "edit_file":
         path = str(args.get("path", ""))
         old = args.get("old_string")
@@ -267,6 +281,7 @@ class AgentRuntime:
         context_budget: int | None = None,
         context_window: int = DEFAULT_CONTEXT_WINDOW,
         context_char_ceiling: int | None = None,
+        skill_catalog: str = "",
     ) -> None:
         if mode not in PROMPTS:
             raise ValueError(f"未知的 agent 模式：{mode}，可选：{'、'.join(PROMPTS)}")
@@ -275,6 +290,8 @@ class AgentRuntime:
         self._approval = approval
         self._max_steps = max_steps
         self._mode = mode
+        # skill 清单是 system prompt 的追加段落；空串时提示词与旧版逐字一致
+        self._skill_catalog = skill_catalog.strip()
         self._context_window = context_window if context_window > 0 else DEFAULT_CONTEXT_WINDOW
         # 预算默认随窗口推导，显式传入时才覆盖（测试与将来的设置项用得上）
         self._context_budget = (
@@ -337,6 +354,8 @@ class AgentRuntime:
             root=self._workspace.root.as_posix(),
             platform=f"{platform.system()} {platform.release()} · Python {platform.python_version()}",
         )
+        if self._skill_catalog:
+            system_text = f"{system_text.rstrip()}\n\n{self._skill_catalog}"
         messages: list[BaseMessage] = [
             SystemMessage(content=system_text),
             *trim_history(list(history or [])),
@@ -363,7 +382,10 @@ class AgentRuntime:
 
                 # 每步调用模型前按 token 预算压缩旧工具输出，字符上限兜底估算低估
                 messages = compact_messages(
-                    messages, self._context_budget, self._context_char_ceiling
+                    messages,
+                    self._context_budget,
+                    self._context_char_ceiling,
+                    pinned=self._workspace.pinned_tools(),
                 )
                 used_tokens = base_tokens + sum(message_tokens(m) for m in messages)
                 emit(
@@ -458,6 +480,7 @@ class AgentRuntime:
                     ToolMessage(
                         content=f"用户拒绝执行该操作（{reason}）。不要原样重试，先说明意图或换方案。",
                         tool_call_id=call_id,
+                        name=name,
                     )
                 )
                 return
@@ -476,7 +499,8 @@ class AgentRuntime:
                 ok=not _is_error(result),
             )
         )
-        messages.append(ToolMessage(content=result, tool_call_id=call_id))
+        # 带上工具名：compact_messages 靠它识别 pin_results 的结果并豁免压缩
+        messages.append(ToolMessage(content=result, tool_call_id=call_id, name=name))
 
     def _account_usage(
         self,

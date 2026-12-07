@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
+from app.constants import STORE_DIR_NAME
+
 from .changes import SKIP_DIRS, FileChange, changed_files, snapshot
 
 MAX_READ_LINES = 400
@@ -43,6 +45,9 @@ class Tool:
     func: Callable[[dict[str, Any]], str] = field(repr=False)
     requires_approval: bool = False
     danger: str = ""
+    # 结果不参与上下文压缩：skill 正文这类「执行到一半不能忘」的指令用得上。
+    # 豁免是有代价的，配套的长度/数量上限由工具自己负责。
+    pin_results: bool = False
 
     def schema(self) -> dict[str, Any]:
         """OpenAI 函数调用格式，主流 provider 都能直接接受。"""
@@ -130,6 +135,10 @@ class Workspace:
     def schemas(self) -> list[dict[str, Any]]:
         return [tool.schema() for tool in self._tools]
 
+    def pinned_tools(self) -> set[str]:
+        """结果不可被上下文压缩的工具名，交给 runtime 的 compact_messages。"""
+        return {tool.name for tool in self._tools if tool.pin_results}
+
     def get(self, name: str) -> Tool | None:
         return next((tool for tool in self._tools if tool.name == name), None)
 
@@ -142,11 +151,14 @@ class Workspace:
         if not isinstance(args, dict):
             args = {}
         try:
-            return _truncate(tool.func(args))
+            result = tool.func(args)
         except ToolError as exc:
             return f"错误：{exc}"
         except Exception as exc:  # noqa: BLE001 - 工具异常统一回给模型
             return f"工具执行异常：{type(exc).__name__}: {exc}"
+        # pin_results 的工具自己保证输出上限（skill 正文/资源）。再统一截一次
+        # 会把不可压缩的指令中段永久切掉，模型也没法重新调用取回。
+        return result if tool.pin_results else _truncate(result)
 
     # ---- 路径工具 ----
     # 公共包装：语法工具（syntax.py）需要复用同一套路径沙箱与遍历规则，
@@ -356,6 +368,14 @@ class Workspace:
     def _match_glob(self, path: Path, pattern: str) -> bool:
         return fnmatch.fnmatch(path.name, pattern) or fnmatch.fnmatch(self._rel(path), pattern)
 
+    def _is_app_data(self, path: Path) -> bool:
+        """是否落在应用数据目录（会话、skill 定义）里。"""
+        try:
+            rel = path.relative_to(self._root)
+        except ValueError:
+            return False
+        return bool(rel.parts) and rel.parts[0] == STORE_DIR_NAME
+
     def _edit_file(self, args: dict[str, Any]) -> str:
         raw_path = _require_text(args, "path")
         old_string = args.get("old_string")
@@ -364,6 +384,13 @@ class Workspace:
             raise ToolError("old_string 与 new_string 都必须是字符串（新建文件时 old_string 传空串）")
 
         path = self._resolve(raw_path, allow_missing=True)
+        # SKILL.md 正文等同系统提示词：不能让模型通过 edit_file 改写自己的指令。
+        # 该目录也不参与改动快照，放任写入会变成「改了却看不见」。
+        if self._is_app_data(path):
+            raise ToolError(
+                f"{STORE_DIR_NAME}/ 是应用数据目录（会话与 skill），不能用 edit_file 修改。"
+                "要调整 skill 请在「编辑 → 设置 → Skills」里操作或直接在编辑器中改文件。"
+            )
 
         # 新建文件：old_string 为空且目标不存在
         if not path.exists():

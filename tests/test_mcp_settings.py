@@ -52,11 +52,12 @@ class McpSettingsTest(unittest.TestCase):
     def _dialog(self) -> SettingsDialog:
         return SettingsDialog(ProviderManager(self.settings), self.mcp, self.settings)
 
-    def test_has_two_tabs(self) -> None:
+    def test_has_three_tabs(self) -> None:
         dialog = self._dialog()
-        self.assertEqual(dialog._tabs.count(), 2)
+        self.assertEqual(dialog._tabs.count(), 3)
         self.assertEqual(dialog._tabs.tabText(0), "LLM Provider")
         self.assertEqual(dialog._tabs.tabText(1), "MCP Server")
+        self.assertEqual(dialog._tabs.tabText(2), "Skills")
         dialog.close()
 
     def test_add_and_commit(self) -> None:

@@ -48,6 +48,16 @@ class Settings:
     def mcp_servers_json(self, value: str) -> None:
         self._q.setValue("mcp/servers_json", value)
 
+    # ---- Skills ----
+    @property
+    def disabled_skills_json(self) -> str:
+        """停用的 skill id 列表（JSON 字符串），形如 ["workspace:foo"]。"""
+        return self._q.value("skills/disabled_json", "[]", str)
+
+    @disabled_skills_json.setter
+    def disabled_skills_json(self, value: str) -> None:
+        self._q.setValue("skills/disabled_json", value)
+
     # ---- Agent 工作区 ----
     @property
     def workspace_root(self) -> str:
