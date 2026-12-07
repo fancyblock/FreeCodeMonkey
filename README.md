@@ -30,7 +30,9 @@
   调用同样要你确认。Plan 模式不暴露 MCP 工具；完全信任的 server 可以关掉逐次确认。
 - **Skills**：把 `SKILL.md` 技能包放进工作区 `.free-code-monkey/skills/` 或用户级目录。
   启动时只把「名称 + 一句话描述」交给模型；模型判断任务匹配时才用 `use_skill` 读取完整指令，
-  需要规范文档再用 `read_skill_file` 读附属文件。在「编辑 → 设置 → Skills」启停、预览与重新扫描。
+  需要规范文档再用 `read_skill_file` 读附属文件。要强制使用某个技能，也可在输入框的
+  「Skills (N)」菜单里勾选，正文随本轮任务直接生效；勾选在会话内持续有效。
+  在「编辑 → 设置 → Skills」启停、预览、重新扫描，并开启关键词自动预选。
 - 每次工具调用都以步骤行形式出现在对话区，你能看清它在做什么。
 - **本轮文件修改**：这一轮改过文件（`edit_file` 写入、或 `run_command` 生成/删除的），
   结束时会在对话最后列出清单：新建 / 修改 / 删除的路径与行数变化。整轮没动过文件就不显示。
@@ -74,9 +76,10 @@ app/
 │   └── tools.py                 MCP 工具 → agent Tool（命名、审批、结果前缀）
 ├── skills/                      ★ SKILL.md 技能包（与界面无关）
 │   ├── loader.py                frontmatter 解析、双层发现、受限资源读取
-│   ├── catalog.py               生成注入系统提示词的清单
+│   ├── catalog.py               清单 + 用户显式选中正文的 system 段落
+│   ├── matcher.py               关键词自动预选（triggers + 描述兜底）
 │   ├── tools.py                 use_skill / read_skill_file 两个只读工具
-│   └── registry.py              双层合并、同名覆盖、禁用状态与刷新
+│   └── registry.py              双层合并、同名覆盖、禁用、刷新与预选
 ├── agent/                       ★ 编程智能体（不依赖 Qt，可无界面运行）
 │   ├── events.py                事件定义（步骤/工具/结果/结束）
 │   ├── approval.py              审批协议 + 测试用放行/拒绝通道
@@ -85,11 +88,12 @@ app/
 │   ├── tools.py                 8 个内置工具与工作区路径约束（含应用数据目录写保护）
 │   ├── syntax.py                tree-sitter 解析：outline/read_symbol/syntax_check
 │   ├── prompts.py               系统提示词（行为纪律 + Skills 使用约定）
-│   └── runtime.py               ReAct 循环（skill 清单注入 + 不可压缩指令）
+│   └── runtime.py               ReAct 循环（清单/显式正文注入 + 不可压缩指令）
 ├── workers/task_worker.py       通用异步任务封装（QThread）
 └── ui/
     ├── main_window.py           装配：工作区 + Provider + 事件渲染
     ├── agent_bridge.py          跨线程审批通道（工作线程 ↔ 界面线程）
+    ├── skills_watcher.py        Skills 目录监听：防抖、重挂路径、切换工作区
     ├── theme.py                 ★ 样式层：语义色令牌 + 字体 + 全局 QSS
     ├── icons.py                 内联 SVG 图标（颜色跟随令牌，无需资源文件）
     ├── branding.py              应用图标（窗口 / 任务栏）
@@ -99,7 +103,7 @@ app/
     ├── attention.py             任务栏闪烁：完成 / 待确认 / 出错时招手（FlashWindowEx）
     ├── export.py                会话导出为 Markdown
     ├── widgets/                 对话视图（含步骤流）、文件树、会话列表、提示词列表、
-    │                            输入区（含危险操作确认卡）
+    │                            输入区（确认卡 + Skills 多选菜单）
     └── dialogs/                 Provider / MCP / Skills 设置页、文件预览
 ```
 
@@ -195,6 +199,7 @@ Bearer token 的托管服务暂不支持。点「测试连接」会真的连一�
 ---
 name: code-review
 description: 提交前的代码审查清单，涉及改动评审时使用
+triggers: [代码审查, review]
 ---
 
 ## 步骤
@@ -203,8 +208,9 @@ description: 提交前的代码审查清单，涉及改动评审时使用
 ```
 
 frontmatter 必需 `name`（小写字母/数字/连字符，且必须与目录名一致）与 `description`；
-解析器是零依赖的受限实现，只认标量与简单列表，不执行任何代码。解析失败的目录
-不会拖垮其它 skill，设置页会列出具体原因。
+可选 `triggers`（简单列表，逗号分隔）供关键词自动预选使用，不写时按描述片段兜底。
+解析器是零依赖的受限实现，只认标量与简单列表，不执行任何代码；多行 YAML 列表
+暂不支持。解析失败的目录不会拖垮其它 skill，设置页会列出具体原因。
 
 **两层目录**：工作区级 `<工作区>/.free-code-monkey/skills/` 与用户级
 `%APPDATA%/FreeCodeMonkey/FreeCodeMonkey/skills/`（由「打开用户级目录」按钮创建）。
@@ -212,26 +218,42 @@ frontmatter 必需 `name`（小写字母/数字/连字符，且必须与目录�
 与 `SKIP_DIRS` 排除，因此 skill 不随 git 共享，`list_dir` / `grep` / 文件树 / 本轮改动清单
 都看不到它——技能内容请到「编辑 → 设置 → Skills」页预览。
 
-**三层按需加载**：系统提示词只放清单（名称 + 一句话描述）→ 模型判断匹配时调
-`use_skill(name)` 取回正文与附属文件清单 → 需要时用 `read_skill_file(skill, path)`
-读取具体文件。两个工具只读、免审批，Plan 模式也能用；路径按 skill 根目录 resolve
-后校验，拒绝 `..`、绝对路径与符号链接逃逸，只放行文本类文件。
+**三种触发方式**
+
+1. **模型按需加载**（默认）：系统提示词只放清单（名称 + 一句话描述）→ 模型判断匹配时调
+   `use_skill(name)` 取回正文与附属文件清单 → 需要时用 `read_skill_file(skill, path)`
+   读取具体文件。两个工具只读、免审批，Plan 模式也能用；路径按 skill 根目录 resolve
+   后校验，拒绝 `..`、绝对路径与符号链接逃逸，只放行文本类文件。
+2. **用户显式选择**：输入框的「Skills (N)」按钮是多选菜单，勾选后正文作为 system
+   prompt 追加段落**直接注入本轮**，不再依赖模型判断。它不进会话历史、不占
+   `use_skill` 配额、不参与压缩；已加载的名字从清单里移除，`use_skill` 对它们只回
+   一句提示。勾选在会话内持续有效，新建/切换会话或换工作区时清空。显式加载不产生
+   工具步骤行，对话区会补一条系统行确认生效。
+3. **关键词自动预选**（默认关）：在设置页开启后，仅当你一个 skill 都没手动勾选时，
+   按 `triggers` / 描述片段匹配任务文本，最多预选 2 个并写回菜单；命中会在对话区
+   标注来源，可取消后重新发送。**不会静默注入**正文。
 
 | 限额 | 值 |
 |---|---|
 | 清单 | 50 项 / 8000 字符，单条描述 200 字符 |
 | 单篇正文 | 20k 字符（超出截断并提示） |
-| 单轮激活 | 3 篇 |
+| `use_skill` 单轮激活 | 3 篇 |
+| 用户显式选择 | 3 篇 / 合计 30k 字符（system 段不可压缩，必须封顶） |
+| 关键词自动预选 | 最多 2 个 |
 | 单个资源 | 512KB / 20k 字符 |
 
 技能正文与其资源在上下文压缩中被标记为**不可压缩**：长任务里普通工具输出会被
 按预算替换成占位符，技能指令则始终保留，避免执行到一半「忘了」规范。同理，这两个
 工具的结果也不走 `Workspace` 的 12000 字符统一截断（否则中段会被永久切掉），
-改由上表的长度限额负责。
+改由上表的长度限额负责。显式选择的正文在 system prompt 里，同样不参与压缩，
+且计入上下文进度条的基线。
 
-在「编辑 → 设置 → Skills」可以勾选启停、只读预览正文、重新扫描、打开两个目录。
-启停状态存在应用配置里（`skills/disabled_json`），改动在下一轮任务生效。
-工作区切换会自动重扫工作区级目录。
+在「编辑 → 设置 → Skills」可以勾选启停、只读预览正文（含 `triggers`）、重新扫描、
+打开两个目录，以及开启关键词自动预选。启停状态存在应用配置里
+（`skills/disabled_json`），自动匹配开关在 `skills/auto_match_enabled`。
+两层目录由 `QFileSystemWatcher` 监听（约 400ms 防抖）：新增/删除技能包或改
+`SKILL.md` 会自动重扫并同步选择器与设置页；任务运行中的重扫只影响下一轮，
+本轮工具表是提交时的快照。工作区切换会重挂监听路径并重扫工作区级目录。
 
 > SKILL.md 正文等同系统提示词，只放你信任的技能包。`scripts/` 首期只列出、不执行，
 > frontmatter 里的 `allowed-tools` 首期解析但不生效——skill 不能放宽审批或越过 Plan 只读。
@@ -296,8 +318,12 @@ python -m venv .venv
    每行一个参数；HTTP 只需名称与端点地址。点「测试连接」确认能读到工具，再点「完成」。
    主窗口会在后台连接，状态栏会报连上几个服务、共多少工具。
 7. 要用 skill：进「编辑 → 设置 → Skills」，点「打开工作区目录」或「打开用户级目录」，
-   把技能包（含 `SKILL.md`）放进对应的 `skills/` 文件夹，回到设置页点「重新扫描」。
-   勾选框控制启用，右侧可预览正文；状态栏会报当前可用数量。
+   把技能包（含 `SKILL.md`）放进对应的 `skills/` 文件夹。目录现在会自动监听，
+   放进去后列表自己刷新；也可手动点「重新扫描」。勾选框控制启用，右侧可预览正文，
+   状态栏会报当前可用数量。
+   默认由模型按需加载；要强制使用，在输入框点「Skills」按钮勾选后发送即可
+   （会话内持续生效）。想让程序按 `triggers` 自动预选，在设置页打开
+   「按关键词自动预选 skill」——它只做可取消的预选，不会悄悄注入正文。
 
 会话跟着工作区走：每个工作区目录下有一个 `.free-code-monkey/sessions.json`，
 只装这个目录的会话。把项目目录拷走、备份或换台机器，记录就一起带过去了；
@@ -332,6 +358,8 @@ python -m venv .venv
 .venv\Scripts\python.exe tests\test_skills.py         # Skills：frontmatter、双层发现、路径越界、清单与工具
 .venv\Scripts\python.exe tests\test_skills_runtime.py # 清单注入、pinned 豁免、假模型端到端、写保护
 .venv\Scripts\python.exe tests\test_skills_settings.py # 设置页：启停落盘、重扫、错误显示、工作区重扫
+.venv\Scripts\python.exe tests\test_skills_stage2.py   # 二期：显式注入、历史隔离、配额去重、匹配规则
+.venv\Scripts\python.exe tests\test_skills_stage2_ui.py # 二期界面：选择器、目录监听、开关、窗口联动
 ```
 
 `test_ui_run.py` 里唯一被替换的是模型，线程、跨线程信号、确认卡交互、事件渲染都是真的。
@@ -347,9 +375,14 @@ python -m venv .venv
 - 只有语法级理解：没有 LSP，不支持跳转定义、跨文件引用分析或类型推导；
   tree-sitter 目前只接了 Python（加语言只需在 `syntax.py` 的 `GRAMMARS` 里登记）。
 - `langgraph` 已在依赖中但未使用，保留给将来需要多 agent 或断点续跑时替换 `runtime.py`。
-- Skills 的 frontmatter 解析器只支持标量与简单列表；嵌套映射、锚点等复杂 YAML 会被判为不可用，
-  需要完整兼容时再引入 `PyYAML`。`scripts/` 不执行，`allowed-tools` 不生效，用户显式选择
-  skill 与关键词自动匹配尚未实现（后续迭代）。
+- Skills 的 frontmatter 解析器只支持标量与简单列表；嵌套映射、锚点、多行 YAML 列表
+  会被判为不可用或忽略，需要完整兼容时再引入 `PyYAML`。`scripts/` 不执行，
+  `allowed-tools` 不生效。
+- 关键词自动匹配是子串规则、不做中文分词：描述含糊时仍可能漏触发或误触发，
+  所以默认关闭且只做可取消的预选。显式选择的正文在 system prompt 中不可压缩，
+  多篇长技能会持续占用上下文预算（靠 3 篇 / 30k 字符上限缓解）。
+- 目录监听依赖 `QFileSystemWatcher`：网络盘或某些同步工具可能不派发变更事件，
+  此时用设置页「重新扫描」兜底。
 - Skill 目录在 `.free-code-monkey/` 内，被 `.gitignore` 忽略：默认不随 git 共享。
   要团队共享需在目标项目的 `.gitignore` 里把 `.free-code-monkey/` 改成
   `.free-code-monkey/*`，再加 `!.free-code-monkey/skills/` 与

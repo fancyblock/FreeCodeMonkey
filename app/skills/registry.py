@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 
 from .catalog import catalog_text as _catalog_text
+from .catalog import selected_text as _selected_text
 from .loader import (
     SCOPE_USER,
     SCOPE_WORKSPACE,
@@ -22,6 +23,7 @@ from .loader import (
     discover_dir,
     workspace_skills_dir,
 )
+from .matcher import match_skills
 from .tools import build_skill_tools
 
 
@@ -119,8 +121,22 @@ class SkillRegistry:
         self._issues = [*user_issues, *space_issues]
 
     # ---- 输出 ----
-    def catalog_text(self) -> str:
-        return _catalog_text(self.enabled)
+    def catalog_text(self, exclude: set[str] | None = None) -> str:
+        """可按需加载的清单；exclude 是已显式加载正文的名字。"""
+        return _catalog_text(self.enabled, exclude=exclude)
 
-    def build_tools(self) -> list:
-        return build_skill_tools(self.enabled)
+    def build_tools(self, preloaded: set[str] | None = None) -> list:
+        return build_skill_tools(self.enabled, preloaded=preloaded)
+
+    def selected_text(self, names: list[str]) -> tuple[str, list[Skill]]:
+        """把用户勾选的名字拼成 system 段落；已停用或不存在的名字静默丢弃。
+
+        返回 ``(段落, 实际生效的 skill)``，后者用于界面提示与工具去重。
+        """
+        by_name = {skill.name: skill for skill in self.enabled}
+        picked = [by_name[name] for name in dict.fromkeys(names) if name in by_name]
+        return _selected_text(picked)
+
+    def match(self, task: str) -> list[str]:
+        """关键词自动预选；返回按强度排序的名字，最多 2 个。"""
+        return match_skills(task, self.enabled)

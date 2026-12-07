@@ -65,6 +65,7 @@ from app.ui.export import (
     write_markdown,
 )
 from app.ui.icons import icon
+from app.ui.skills_watcher import SkillsWatcher
 from app.ui.sessions import (
     DEFAULT_TITLE,
     SAVED_FALLBACK,
@@ -158,11 +159,8 @@ class MainWindow(QMainWindow):
         self._restore_sessions()
         # MCP server 冷启动可能要几秒：放后台连，窗口先出来
         self._start_mcp()
-        self.statusBar().showMessage(
-            f"Skills：{len(self._skills.enabled)} 个可用"
-            + (f"，{len(self._skills.issues)} 项未能加载" if self._skills.issues else ""),
-            6000,
-        )
+        self._setup_skills_watcher()
+        self._sync_skills()
 
     # ---- 构建 ----
     def _build_ui(self) -> None:
@@ -462,6 +460,12 @@ class MainWindow(QMainWindow):
             workspace_root=root,
             disabled=parse_disabled(self._settings.disabled_skills_json),
         )
+        watcher = getattr(self, "_skills_watcher", None)
+        if watcher is not None:
+            watcher.set_dirs([self._skills.workspace_dir, self._skills.user_dir])
+        # 工作区一换就是另一组会话：勾选不带过去
+        self._prompt_input.clear_skill_selection()
+        self._sync_skills()
         self._files_changed = False
         # 换工作区就换存储：会话文件在那个目录里，跟当前工作区一一对应
         self._session_store = self._store_factory(root)
@@ -472,6 +476,47 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(
             f"工作区已切换到 {root} · Skills {len(self._skills.enabled)} 个可用"
         )
+
+    # ---- Skills ----
+    def _setup_skills_watcher(self) -> None:
+        """启动目录监听；watcher 会先建好两层目录，才能挂上监听路径。"""
+        self._skills_watcher = SkillsWatcher(
+            [self._skills.workspace_dir, self._skills.user_dir], self
+        )
+        self._skills_watcher.changed.connect(self._on_skills_changed)
+
+    def _sync_skills(self, announce: bool = True) -> None:
+        """扫描结果变化后同步选择器；任务运行中只改选项，不抢状态栏。"""
+        self._prompt_input.set_skills(self._skills.enabled)
+        if announce:
+            self.statusBar().showMessage(
+                f"Skills：{len(self._skills.enabled)} 个可用"
+                + (f"，{len(self._skills.issues)} 项未能加载" if self._skills.issues else ""),
+                6000,
+            )
+
+    @pyqtSlot()
+    def _on_skills_changed(self) -> None:
+        """目录变了就重扫；本轮工具表是提交时的快照，重扫只影响下一轮。"""
+        self._skills.refresh(
+            disabled=parse_disabled(self._settings.disabled_skills_json)
+        )
+        self._sync_skills(announce=not bool(self._active_handles))
+
+    def _resolve_selected_skills(self, task: str) -> tuple[list[str], bool]:
+        """返回 (本轮要加载正文的 skill 名字, 是否来自关键词预选)。
+
+        手动勾选优先：只有用户一个都没选、且设置里开了开关时才做预选；
+        预选会写回选择器，因此用户看得到、也能在下一轮取消。
+        """
+        names = self._prompt_input.selected_skills()
+        if names or not self._settings.skills_auto_match:
+            return names, False
+        hits = self._skills.match(task)
+        if not hits:
+            return names, False
+        self._prompt_input.preload_skills(hits)
+        return hits, True
 
     @pyqtSlot(str)
     def _open_preview(self, rel_path: str) -> None:
@@ -661,6 +706,7 @@ class MainWindow(QMainWindow):
         self._history = session.history()
         self._files_changed = False
         self._prompt_input.reset_context()
+        self._prompt_input.clear_skill_selection()
         # 进度条左边的 token 标签跟着换：这一轮多少 + 整个会话多少
         self._prompt_input.set_token_usage(
             session.last_tokens_in,
@@ -961,11 +1007,16 @@ class MainWindow(QMainWindow):
 
         mode = self._prompt_input.mode()
         effort = self._prompt_input.effort()
+        # 用户显式勾选的 skill 正文直接进 system prompt：不进会话历史，
+        # 也不占 use_skill 的单轮配额（同一批名字会传给工具表去重）。
+        selected_names, auto_matched = self._resolve_selected_skills(task)
+        bodies, active_skills = self._skills.selected_text(selected_names)
+        preloaded = {skill.name for skill in active_skills}
         # Plan 模式一律不注入 MCP 工具：协议里的 readOnlyHint 只是提示，
         # 不能拿它当「只读」的依据。外部工具可能改文件，也绕过路径沙箱。
         mcp_tools = build_mcp_tools(self._mcp, plan_mode=(mode == "plan"))
         # skill 工具只读、免审批，Plan 模式同样可见；没有 skill 时是空列表
-        skill_tools = self._skills.build_tools()
+        skill_tools = self._skills.build_tools(preloaded=preloaded)
         try:
             workspace = Workspace(
                 self._workspace_root,
@@ -988,6 +1039,19 @@ class MainWindow(QMainWindow):
 
         mark = self._chat_view.append_message("user", task)
         self._prompt_list.add_prompt(task, mark)
+        # 显式加载不产生工具调用步骤行，补一条系统行让用户确认它确实生效了
+        if active_skills:
+            origin = "关键词预选" if auto_matched else "用户勾选"
+            self._chat_view.append_system(
+                f"本轮已加载 skill（{origin}）："
+                + "、".join(s.name for s in active_skills)
+                + ("；可在输入框 Skills 菜单取消后重新发送" if auto_matched else "")
+            )
+        dropped = [name for name in selected_names if name not in preloaded]
+        if dropped:
+            self._chat_view.append_system(
+                "以下勾选未生效（已停用、不存在或超出本轮上限）：" + "、".join(dropped)
+            )
         # 立刻存档：标题跟着第一条消息定下来，任务中途崩掉也不至于丢掉提问
         self._save_active_session()
         self._files_changed = False
@@ -1012,7 +1076,8 @@ class MainWindow(QMainWindow):
             bridge,
             mode=mode,
             context_window=config.context_window,
-            skill_catalog=self._skills.catalog_text(),
+            skill_catalog=self._skills.catalog_text(exclude=preloaded),
+            selected_skill_bodies=bodies,
         )
         self._bridge = bridge
         self._runtime = runtime
@@ -1245,6 +1310,7 @@ class MainWindow(QMainWindow):
         self._history.clear()
         self._prompt_list.clear_prompts()
         self._prompt_input.reset_context()
+        self._prompt_input.clear_skill_selection()
         self._chat_view.clear_history()
         # 内容清空了，标题也要跟着回到默认值；用量归零，下一轮重新累计
         session = self._active_session()
@@ -1262,12 +1328,22 @@ class MainWindow(QMainWindow):
         dialog = SettingsDialog(
             self._manager, self._mcp, self._settings, self, registry=self._skills
         )
-        dialog.exec()
+        # 模态对话框有自己的事件循环，watcher 信号仍会投递：让设置页跟着目录
+        # 变化刷新，同时保留用户尚未提交的勾选。
+        self._skills_watcher.changed.connect(dialog.refresh_skills)
+        try:
+            dialog.exec()
+        finally:
+            try:
+                self._skills_watcher.changed.disconnect(dialog.refresh_skills)
+            except TypeError:
+                pass
         self._refresh_providers()
         # 启停状态或目录内容可能变了：同步一次，下一轮任务即用新清单
         self._skills.refresh(
             disabled=parse_disabled(self._settings.disabled_skills_json)
         )
+        self._sync_skills()
         # 配置动过就按新配置重连；没动就别白折腾一遍 server
         if self._settings.mcp_servers_json != before:
             self._reload_mcp()

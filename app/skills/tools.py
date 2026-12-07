@@ -43,12 +43,19 @@ def _skill_text(skill: Skill) -> str:
     return "\n".join(parts)
 
 
-def build_skill_tools(skills: list[Skill]) -> list[Tool]:
-    """按当前可用 skill 构造工具；清单为空时返回空列表，行为与旧版一致。"""
+def build_skill_tools(
+    skills: list[Skill], preloaded: set[str] | None = None
+) -> list[Tool]:
+    """按当前可用 skill 构造工具；清单为空时返回空列表，行为与旧版一致。
+
+    ``preloaded`` 是用户显式选定、正文已写进 system prompt 的名字：对这些
+    名字 use_skill 只回一句提示，既不重复塞正文，也不占单轮加载配额。
+    """
     if not skills:
         return []
 
     by_name = {skill.name: skill for skill in skills}
+    preloaded_names = set(preloaded or ())
     # 每次提交任务都会重新构造这份工具表，因此计数器天然是「每轮」的
     loaded: dict[str, str] = {}
 
@@ -56,6 +63,11 @@ def build_skill_tools(skills: list[Skill]) -> list[Tool]:
         name = str(args.get("name") or "").strip()
         if not name:
             return "错误：缺少 name 参数"
+        if name in preloaded_names:
+            return (
+                f"skill {name!r} 的正文已在本轮系统提示词里给出，无需重复加载。"
+                "附属文件仍可用 read_skill_file 读取。"
+            )
         skill = by_name.get(name)
         if skill is None:
             available = "、".join(by_name)

@@ -282,6 +282,7 @@ class AgentRuntime:
         context_window: int = DEFAULT_CONTEXT_WINDOW,
         context_char_ceiling: int | None = None,
         skill_catalog: str = "",
+        selected_skill_bodies: str = "",
     ) -> None:
         if mode not in PROMPTS:
             raise ValueError(f"未知的 agent 模式：{mode}，可选：{'、'.join(PROMPTS)}")
@@ -290,8 +291,10 @@ class AgentRuntime:
         self._approval = approval
         self._max_steps = max_steps
         self._mode = mode
-        # skill 清单是 system prompt 的追加段落；空串时提示词与旧版逐字一致
+        # skill 清单与显式选中的正文都是 system prompt 的追加段落；两者为空时
+        # 提示词与旧版逐字一致。system 段不参与压缩，也不进 run() 返回的历史。
         self._skill_catalog = skill_catalog.strip()
+        self._selected_skill_bodies = selected_skill_bodies.strip()
         self._context_window = context_window if context_window > 0 else DEFAULT_CONTEXT_WINDOW
         # 预算默认随窗口推导，显式传入时才覆盖（测试与将来的设置项用得上）
         self._context_budget = (
@@ -356,6 +359,8 @@ class AgentRuntime:
         )
         if self._skill_catalog:
             system_text = f"{system_text.rstrip()}\n\n{self._skill_catalog}"
+        if self._selected_skill_bodies:
+            system_text = f"{system_text.rstrip()}\n\n{self._selected_skill_bodies}"
         messages: list[BaseMessage] = [
             SystemMessage(content=system_text),
             *trim_history(list(history or [])),

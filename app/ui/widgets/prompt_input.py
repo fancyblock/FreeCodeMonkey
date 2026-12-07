@@ -19,9 +19,11 @@ from app.agent import ApprovalRequest
 from app.agent.usage import APPROXIMATE_MARK, compact_tokens
 from app.core import EffortSupport
 from app.constants import DEFAULT_CONTEXT_WINDOW
+from app.skills import Skill
 from app.ui.icons import icon
 from app.ui.theme import context_level, palette, repolish
 from app.ui.widgets.approval_panel import ApprovalPanel
+from app.ui.widgets.skill_picker import SkillPicker
 
 _MODE_OPTIONS = (
     ("plan", "Plan", "只读：分析代码并给出修改计划，不改文件也不执行命令"),
@@ -72,6 +74,7 @@ class PromptInput(QWidget):
         self._approval = ApprovalPanel()
         self._edit = _PromptEdit()
         self._mode_combo = QComboBox()
+        self._skill_picker = SkillPicker()
         self._effort_label = QLabel("推理强度：")
         self._effort_combo = QComboBox()
         self._context_bar = QProgressBar()
@@ -130,6 +133,7 @@ class PromptInput(QWidget):
         buttons = QHBoxLayout()
         buttons.addWidget(QLabel("Agent："))
         buttons.addWidget(self._mode_combo)
+        buttons.addWidget(self._skill_picker)
         buttons.addWidget(self._effort_label)
         buttons.addWidget(self._effort_combo)
         buttons.addWidget(self._new_session_button)
@@ -318,6 +322,23 @@ class PromptInput(QWidget):
             hint += "\n当前模型未回报用量，数字为按字符估算"
         self._token_label.setToolTip(hint)
 
+    # ---- Skills ----
+    def set_skills(self, skills: list[Skill]) -> None:
+        """扫描结果变化时同步选择器；仍存在的勾选会保留。"""
+        self._skill_picker.set_skills(skills)
+
+    def selected_skills(self) -> list[str]:
+        """本轮用户显式选定、要强制加载正文的 skill 名字。"""
+        return self._skill_picker.selected()
+
+    def preload_skills(self, names: list[str]) -> None:
+        """关键词自动匹配命中时追加预选，用户可在菜单里取消。"""
+        self._skill_picker.select(names)
+
+    def clear_skill_selection(self) -> None:
+        """新建/切换会话时清空：勾选只在会话内持续有效。"""
+        self._skill_picker.clear()
+
     def clear(self) -> None:
         self._edit.clear()
 
@@ -346,6 +367,7 @@ class PromptInput(QWidget):
         self._edit.setDisabled(running)
         self._send_button.setDisabled(running)
         self._mode_combo.setDisabled(running)
+        self._skill_picker.setDisabled(running)
         # 模型不支持推理强度时本来就该一直置灰，别被「任务结束」重新点亮
         self._effort_combo.setDisabled(running or not self._effort_supported)
         # 任务执行中不允许换会话，按钮同步置灰，避免点了没反应

@@ -58,6 +58,15 @@ class Settings:
     def disabled_skills_json(self, value: str) -> None:
         self._q.setValue("skills/disabled_json", value)
 
+    @property
+    def skills_auto_match(self) -> bool:
+        """提交任务时是否按关键词自动预选 skill；默认关，避免误触发。"""
+        return bool(self._q.value("skills/auto_match_enabled", False, bool))
+
+    @skills_auto_match.setter
+    def skills_auto_match(self, value: bool) -> None:
+        self._q.setValue("skills/auto_match_enabled", bool(value))
+
     # ---- Agent 工作区 ----
     @property
     def workspace_root(self) -> str:

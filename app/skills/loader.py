@@ -32,6 +32,7 @@ MAX_DESCRIPTION_CHARS = 1_024
 MAX_RESOURCE_BYTES = 512 * 1024
 MAX_RESOURCE_CHARS = 20_000    # 工具返回给模型的上限（Workspace 还会再截一次）
 MAX_RESOURCE_LIST = 50
+MAX_TRIGGERS_CHARS = 512       # frontmatter 的可选触发词，超出截断
 
 # 只读文本资源：二进制、图片、可执行文件不进模型上下文
 TEXT_SUFFIXES = {
@@ -71,6 +72,8 @@ class Skill:
     root: Path
     skill_file: Path
     body: str = ""
+    # frontmatter 的可选 triggers：给关键词自动预选用，不参与渐进式披露
+    triggers: str = ""
     truncated: bool = False
 
     @property
@@ -228,6 +231,7 @@ def load_skill(directory: Path, scope: str) -> Skill:
     meta, body = parse_frontmatter(raw)
     name = meta.get("name", "").strip()
     description = meta.get("description", "").strip()
+    triggers = meta.get("triggers", "").strip()[:MAX_TRIGGERS_CHARS]
     if not name:
         raise SkillParseError("frontmatter 缺少 name")
     if not _NAME_PATTERN.match(name):
@@ -252,6 +256,7 @@ def load_skill(directory: Path, scope: str) -> Skill:
         root=directory.resolve(),
         skill_file=skill_file.resolve(),
         body=body,
+        triggers=triggers,
         truncated=truncated,
     )
 

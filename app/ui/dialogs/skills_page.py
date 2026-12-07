@@ -13,6 +13,7 @@ from pathlib import Path
 from PyQt6.QtCore import Qt, QUrl, pyqtSlot
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import (
+    QCheckBox,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -75,8 +76,15 @@ class SkillsPage(QWidget):
         self._open_workspace_button.setToolTip(
             "目录不存在时会创建它，方便直接把 skill 包放进去（不会被 git 跟踪）。"
         )
+        self._auto_match = QCheckBox("按关键词自动预选 skill")
+        self._auto_match.setToolTip(
+            "开启后：提交任务时若你没有手动勾选任何 skill，会按触发词与描述"
+            "自动预选最多 2 个；预选结果可在输入框的 Skills 菜单里取消。"
+        )
+        self._auto_match.setChecked(self._settings.skills_auto_match)
         buttons = QHBoxLayout()
         buttons.addWidget(self._rescan_button)
+        buttons.addWidget(self._auto_match)
         buttons.addStretch(1)
         buttons.addWidget(self._open_workspace_button)
         buttons.addWidget(self._open_user_button)
@@ -148,9 +156,11 @@ class SkillsPage(QWidget):
         if skill is None:
             self._preview.clear()
             return
+        triggers_line = f"触发词：{skill.triggers}\n" if skill.triggers else ""
         self._preview.setPlainText(
             f"# {skill.name}（{skill.scope_label}）\n"
             f"描述：{skill.description}\n"
+            f"{triggers_line}"
             f"文件：{skill.skill_file}\n\n"
             f"{skill.body}"
         )
@@ -174,6 +184,19 @@ class SkillsPage(QWidget):
             f"{len(self._registry.issues)} 项未能加载。"
         )
         set_state(self._hint, "success")
+
+    def reload(self) -> None:
+        """目录热更新时刷新列表；保留当前选中行与尚未提交的启用勾选。"""
+        pending: dict[str, Qt.CheckState] = {}
+        for index in range(self._list.count()):
+            item = self._list.item(index)
+            pending[str(item.data(Qt.ItemDataRole.UserRole))] = item.checkState()
+        self._load_list()
+        for index in range(self._list.count()):
+            item = self._list.item(index)
+            state = pending.get(str(item.data(Qt.ItemDataRole.UserRole)))
+            if state is not None:
+                item.setCheckState(state)
 
     @pyqtSlot()
     def _on_open_workspace(self) -> None:
@@ -199,6 +222,7 @@ class SkillsPage(QWidget):
         """「完成」时落盘。返回空串表示成功（与 MCP 页同一套约定）。"""
         disabled = self._collect_disabled()
         self._settings.disabled_skills_json = dump_disabled(disabled)
+        self._settings.skills_auto_match = self._auto_match.isChecked()
         self._registry.refresh(disabled=disabled)
         return ""
 

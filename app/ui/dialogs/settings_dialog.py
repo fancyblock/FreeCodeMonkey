@@ -275,6 +275,10 @@ class SettingsDialog(QDialog):
             return
         config.values.update(self._collect_form_values())
 
+    def refresh_skills(self) -> None:
+        """Skills 目录热更新时同步列表，保留用户尚未提交的勾选。"""
+        self._skills_page.reload()
+
     def accept(self) -> None:
         """保存三个页签的内容；任一侧校验失败就留在对话框里。"""
         error = self._mcp_page.commit()

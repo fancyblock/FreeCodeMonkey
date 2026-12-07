@@ -6,6 +6,7 @@ from .file_tree import FileTree
 from .prompt_input import PromptInput
 from .prompt_list import PromptList
 from .session_list import SessionList
+from .skill_picker import SkillPicker
 
 __all__ = [
     "ApprovalPanel",
@@ -14,4 +15,5 @@ __all__ = [
     "PromptInput",
     "PromptList",
     "SessionList",
+    "SkillPicker",
 ]
