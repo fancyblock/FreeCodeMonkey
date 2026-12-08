@@ -7,6 +7,7 @@ from langchain_core.messages import HumanMessage
 
 from app.config import Settings
 from app.core.provider_config import ProviderConfig, ProviderStore
+from app.core.provider_models import list_models as fetch_model_list
 from app.core.provider_types import get_spec
 
 
@@ -86,6 +87,14 @@ class ProviderManager:
         config.validate()
         spec = get_spec(config.type)
         return spec.model_factory(config.values, effort)
+
+    def list_models(self, config: ProviderConfig) -> list[str]:
+        """向端点查询可用模型列表。
+
+        不校验必填项：此时用户往往还没填模型，正是要用这个结果去填。
+        阻塞调用，需由调用方放到后台 Worker 执行。
+        """
+        return fetch_model_list(config)
 
     def test_connection(self, config: ProviderConfig) -> str:
         """发送最短测试消息验证连接是否可用。成功时返回模型回复摘要。"""

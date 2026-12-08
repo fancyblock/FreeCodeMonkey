@@ -7,3 +7,4 @@ langchain-ollama>=1.1,<2
 tree-sitter>=0.25,<0.27
 tree-sitter-python>=0.25,<0.26
 mcp>=2.3,<3
+httpx>=0.27,<1

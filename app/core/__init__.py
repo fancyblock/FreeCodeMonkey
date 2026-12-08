@@ -2,6 +2,7 @@
 
 from .provider_config import ProviderConfig, ProviderStore
 from .provider_manager import ConnectionError, ProviderManager
+from .provider_models import ModelListError, list_models, supports_model_list
 from .provider_types import (
     EFFORT_LEVELS,
     EffortSupport,
@@ -17,11 +18,14 @@ __all__ = [
     "EFFORT_LEVELS",
     "EffortSupport",
     "FieldSpec",
+    "ModelListError",
     "PROVIDER_TYPES",
     "ProviderConfig",
     "ProviderManager",
     "ProviderStore",
     "ProviderTypeSpec",
     "get_spec",
+    "list_models",
     "reasoning_effort_support",
+    "supports_model_list",
 ]

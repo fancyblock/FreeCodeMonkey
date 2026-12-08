@@ -68,7 +68,8 @@ app/
 ├── core/                        LLM Provider 管理（与 agent 无关）
 │   ├── provider_types.py        类型元数据 + LangChain 模型工厂
 │   ├── provider_config.py       配置模型 + JSON 编解码
-│   └── provider_manager.py      增删查、持久化、连接验证
+│   ├── provider_models.py       按端点拉取可用模型列表（/v1/models、/api/tags）
+│   └── provider_manager.py      增删查、持久化、连接验证、模型列表
 ├── mcp/                         ★ MCP 客户端（stdio / Streamable HTTP）
 │   ├── config.py                server 配置 + JSON 编解码
 │   ├── bridge.py                异步循环线程 + 常驻协程：把异步 SDK 桥成同步调用
@@ -289,6 +290,12 @@ frontmatter 必需 `name`（小写字母/数字/连字符，且必须与目录�
 
 每种类型的表单都有可选的「上下文窗口（tokens）」字段，用于计算进度条百分比；留空时按类型默认值（128k / 200k / 32k），未配置 provider 时按全局缺省 256k。
 
+**自动获取模型列表**：填好 Base URL（或 Ollama 服务地址）与 API Key 后，点模型字段右侧的
+「获取模型」，程序在后台线程按类型请求端点并把结果以下拉菜单列出，选中即填入模型字段。
+OpenAI 兼容类型按 `/v1/models` → `/models` 顺序尝试（地址已带版本号时只拼一次），
+Ollama 走 `/api/tags`，Anthropic 走 `/v1/models`；8 秒超时，401/404/响应格式异常都显示为
+可直接读懂的失败原因，不影响已有配置。
+
 扩展新类型：在 `provider_types.py` 的 `PROVIDER_TYPES` 中登记字段元数据与模型工厂，
 设置对话框会自动生成对应表单，无需改动 UI 代码。
 
@@ -343,6 +350,7 @@ python -m venv .venv
 ```bash
 .venv\Scripts\python.exe tests\test_agent_loop.py    # 循环与工具，用假模型，不需要 API Key
 .venv\Scripts\python.exe tests\test_codeintel.py     # 语法工具：结构、符号、语法检查
+.venv\Scripts\python.exe tests\test_model_list.py    # 模型列表：URL 拼装、解析、错误映射与设置页按钮
 .venv\Scripts\python.exe tests\test_ui_smoke.py      # 界面装配，offscreen，不需要显示器
 .venv\Scripts\python.exe tests\test_ui_run.py        # 端到端：线程 → 审批 → 回灌 → 渲染
 .venv\Scripts\python.exe tests\test_file_tree.py     # 文件树懒加载与预览弹窗

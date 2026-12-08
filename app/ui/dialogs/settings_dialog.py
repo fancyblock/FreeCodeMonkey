@@ -7,7 +7,7 @@ MCP 页在「完成」时整体校验并落盘，Skills 页在「完成」时保
 
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt, pyqtSlot
+from PyQt6.QtCore import QPoint, Qt, pyqtSlot
 from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QPushButton,
     QTabWidget,
     QVBoxLayout,
@@ -30,6 +31,7 @@ from app.core import (
     ProviderManager,
     PROVIDER_TYPES,
     get_spec,
+    supports_model_list,
 )
 from app.mcp import McpClientManager
 from app.skills import SkillRegistry
@@ -56,6 +58,9 @@ class SettingsDialog(QDialog):
         self._settings = settings
         self._registry = registry or registry_for(settings)
         self._field_edits: dict[str, QLineEdit] = {}
+        self._fetch_button: QPushButton | None = None
+        # 表单重建的代数：异步回调回来时若代数已变，说明用户换了配置，结果丢弃
+        self._form_generation: int = 0
         self._editing_id: str = ""
         self._active_handles: list = []
 
@@ -158,9 +163,30 @@ class SettingsDialog(QDialog):
                 edit.setEchoMode(QLineEdit.EchoMode.Password)
             self._field_edits[field.name] = edit
             label = field.label + (" *" if field.required else "")
-            self._form_layout.addRow(label, edit)
+            # 模型字段旁边挂一个「获取模型」按钮：按地址与 Key 问服务端要列表
+            if field.name == "model" and supports_model_list(type_key):
+                self._form_layout.addRow(label, self._build_model_row(edit))
+            else:
+                self._form_layout.addRow(label, edit)
+
+    def _build_model_row(self, edit: QLineEdit) -> QWidget:
+        """模型输入框 + 拉取按钮（输入框仍是 QLineEdit，便于统一取值）。"""
+        button = QPushButton("获取模型")
+        button.setToolTip("按当前填写的服务地址与 API Key 拉取可用模型")
+        button.clicked.connect(self._on_fetch_models)
+        self._fetch_button = button
+
+        row = QWidget()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        layout.addWidget(edit, 1)
+        layout.addWidget(button)
+        return row
 
     def _clear_form_widgets(self) -> None:
+        self._form_generation += 1
+        self._fetch_button = None
         while self._form_layout.count():
             item = self._form_layout.takeAt(0)
             widget = item.widget()
@@ -265,6 +291,69 @@ class SettingsDialog(QDialog):
         self._test_button.setDisabled(False)
         if handle in self._active_handles:
             self._active_handles.remove(handle)
+
+    # ---- 拉取模型列表 ----
+    @pyqtSlot()
+    def _on_fetch_models(self) -> None:
+        button = self._fetch_button
+        if button is None:
+            return
+        # 不校验必填项：模型往往还没填，正是要靠这次结果去填
+        config = self._current_config()
+        generation = self._form_generation
+        button.setDisabled(True)
+        button.setText("获取中…")
+        self._test_result.setText("正在拉取模型列表…")
+        set_state(self._test_result, "")
+        handle = run_in_thread(self._manager.list_models, config)
+        self._active_handles.append(handle)
+        handle.worker.result.connect(
+            lambda models: self._on_models(models, handle, generation)
+        )
+        handle.worker.failed.connect(
+            lambda msg: self._on_models_failed(msg, handle, generation)
+        )
+
+    def _on_models(self, models: list[str], handle, generation: int) -> None:
+        if generation != self._form_generation:
+            # 期间用户切换了配置，结果与当前表单无关，直接丢弃
+            self._finish_fetch(handle, generation)
+            return
+        self._finish_fetch(handle, generation)
+        if not models:
+            self._test_result.setText("端点没有返回任何模型")
+            set_state(self._test_result, "warning")
+            return
+        self._test_result.setText(f"已获取 {len(models)} 个模型，从列表中选择即可填入")
+        set_state(self._test_result, "success")
+        self._show_model_menu(models)
+
+    def _on_models_failed(self, message: str, handle, generation: int) -> None:
+        if generation != self._form_generation:
+            self._finish_fetch(handle, generation)
+            return
+        self._finish_fetch(handle, generation)
+        self._test_result.setText(f"获取模型失败：{message}")
+        set_state(self._test_result, "danger")
+
+    def _finish_fetch(self, handle, generation: int) -> None:
+        if generation == self._form_generation and self._fetch_button is not None:
+            self._fetch_button.setDisabled(False)
+            self._fetch_button.setText("获取模型")
+        if handle in self._active_handles:
+            self._active_handles.remove(handle)
+
+    def _show_model_menu(self, models: list[str]) -> None:
+        """在按钮下方弹出模型菜单，选中即写入模型输入框。"""
+        button = self._fetch_button
+        edit = self._field_edits.get("model")
+        if button is None or edit is None:
+            return
+        menu = QMenu(button)
+        for name in models:
+            action = menu.addAction(name)
+            action.triggered.connect(lambda _checked=False, value=name: edit.setText(value))
+        menu.exec(button.mapToGlobal(QPoint(0, button.height())))
 
     def _commit_form(self) -> None:
         """把当前表单内容写回到正在编辑的配置。"""
