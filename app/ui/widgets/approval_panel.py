@@ -27,6 +27,10 @@ from app.ui.theme import mono_font
 _DANGER_HINT = {
     "edit_file": "此操作会修改工作区中的文件。请确认修改内容符合预期。",
     "run_command": "此操作会执行 shell 命令，可能改动文件、安装依赖或访问网络。",
+    "run_skill_script": (
+        "此操作会执行 skill 包里的脚本。脚本可能位于工作区之外，能读写你的用户权限"
+        "所及的任何文件；每次执行都要单独确认，不提供「不再询问」。"
+    ),
 }
 _DEFAULT_HINT = "此操作需要你的确认。"
 
@@ -61,6 +65,13 @@ class ApprovalPanel(QFrame):
         self._hint_label = QLabel()
         self._hint_label.setProperty("role", "danger")
         self._hint_label.setWordWrap(True)
+
+        self._source_label = QLabel()
+        self._source_label.setWordWrap(True)
+        self._source_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        self._source_label.hide()
 
         self._detail_toggle = QPushButton("查看参数")
         self._detail_toggle.setCheckable(True)
@@ -98,6 +109,7 @@ class ApprovalPanel(QFrame):
         layout.setSpacing(8)
         layout.addLayout(header)
         layout.addWidget(self._hint_label)
+        layout.addWidget(self._source_label)
         layout.addWidget(self._detail)
         layout.addLayout(footer)
 
@@ -107,11 +119,29 @@ class ApprovalPanel(QFrame):
         self._request = request
         self._tool_label.setText(f"{request.tool} · {request.title}")
         self._hint_label.setText(_DANGER_HINT.get(request.tool, _DEFAULT_HINT))
+        if request.source_path:
+            self._source_label.setText(
+                f"脚本绝对路径：{request.source_path}\n"
+                "点「查看参数」可核对调用参数与脚本源码。"
+            )
+            self._source_label.show()
+        else:
+            self._source_label.clear()
+            self._source_label.hide()
         self._detail.setPlainText(request.detail)
         self._detail_toggle.setChecked(False)
         self._detail.hide()
         self._remember.setChecked(False)
         self._remember.setText(f"本任务内不再询问 {request.tool} 的同类操作")
+        # 与 AgentBridge 的 allow_remember 检查构成双层：界面不给勾，通道也不记。
+        # 隐藏之外再禁用，避免其它入口（键盘、程序化 setChecked）意外带上勾选。
+        self._remember.setVisible(request.allow_remember)
+        self._remember.setEnabled(request.allow_remember)
+        self._remember.setToolTip(
+            "勾选后本次任务内同类操作直接放行"
+            if request.allow_remember
+            else "该工具按具体目标逐个确认，不提供「不再询问」"
+        )
         self.show()
         # 安全默认：焦点在「拒绝」上，误按 Enter 不会放行
         self._reject_button.setFocus(Qt.FocusReason.OtherFocusReason)
@@ -122,6 +152,8 @@ class ApprovalPanel(QFrame):
             return
         self._request = None
         self._detail.clear()
+        self._source_label.clear()
+        self._source_label.hide()
         self.hide()
 
     def pending_request_id(self) -> str:
@@ -149,7 +181,7 @@ class ApprovalPanel(QFrame):
             request,
             ApprovalDecision(
                 allowed=True,
-                remember=self._remember.isChecked(),
+                remember=request.allow_remember and self._remember.isChecked(),
                 reason="用户在输入区允许",
             ),
         )

@@ -20,6 +20,9 @@ class ApprovalRequest:
     title: str          # 单行摘要，弹窗标题用
     detail: str         # 完整参数预览
     request_id: str = field(default_factory=lambda: uuid4().hex)
+    # 脚本等按具体目标逐个确认的工具：绝对路径给用户核对，并禁用「不再询问」
+    source_path: str = ""
+    allow_remember: bool = True
 
 
 @dataclass

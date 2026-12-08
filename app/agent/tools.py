@@ -48,6 +48,13 @@ class Tool:
     # 结果不参与上下文压缩：skill 正文这类「执行到一半不能忘」的指令用得上。
     # 豁免是有代价的，配套的长度/数量上限由工具自己负责。
     pin_results: bool = False
+    # 审批卡的补充信息：args → (脚本等目标的绝对路径, 附在参数预览后的说明)。
+    # 工具本身在审批之前不会执行，所以由 runtime 主动调用这个只读钩子。
+    approval_detail: Callable[[dict[str, Any]], tuple[str, str]] | None = field(
+        default=None, repr=False
+    )
+    # 禁止「本任务内不再询问」：按具体目标逐个确认的工具（skill 脚本）用
+    no_remember: bool = False
 
     def schema(self) -> dict[str, Any]:
         """OpenAI 函数调用格式，主流 provider 都能直接接受。"""
@@ -98,6 +105,8 @@ class Workspace:
     read_only=True 时只暴露不需要审批的读类工具，供 Plan 模式使用。
     extra_tools 用于注入外部工具（MCP server 等）：内置工具优先，
     同名的外部工具会被跳过，避免覆盖沙箱内的实现。
+    allowed_tool_names 是三期 skill 的提交时预裁剪：给出本轮允许出现的
+    工具名集合，None 表示不裁剪（无权限声明时行为与旧版完全一致）。
     """
 
     def __init__(
@@ -105,6 +114,7 @@ class Workspace:
         root: Path | str,
         read_only: bool = False,
         extra_tools: list[Tool] | None = None,
+        allowed_tool_names: set[str] | None = None,
     ) -> None:
         self._root = Path(root).expanduser().resolve()
         if not self._root.is_dir():
@@ -116,6 +126,8 @@ class Workspace:
             tools.extend(tool for tool in extra_tools if tool.name not in existing)
         if read_only:
             tools = [tool for tool in tools if not tool.requires_approval]
+        if allowed_tool_names is not None:
+            tools = [tool for tool in tools if tool.name in allowed_tool_names]
         self._tools: list[Tool] = tools
         # edit_file 的增删行数：相对路径 → (新增行, 删除行)，供任务结束时的
         # 改动清单补充细节；真正哪些文件变了由快照差异决定。

@@ -32,7 +32,9 @@
   启动时只把「名称 + 一句话描述」交给模型；模型判断任务匹配时才用 `use_skill` 读取完整指令，
   需要规范文档再用 `read_skill_file` 读附属文件。要强制使用某个技能，也可在输入框的
   「Skills (N)」菜单里勾选，正文随本轮任务直接生效；勾选在会话内持续有效。
-  在「编辑 → 设置 → Skills」启停、预览、重新扫描，并开启关键词自动预选。
+  在「编辑 → 设置 → Skills」启停、预览、重新扫描，开启关键词自动预选，并可对单个
+  skill 授权 `allowed-tools` 预豁免审批；技能包 `scripts/` 下的脚本可由
+  `run_skill_script` 执行，每次都需单独确认。
 - 每次工具调用都以步骤行形式出现在对话区，你能看清它在做什么。
 - **本轮文件修改**：这一轮改过文件（`edit_file` 写入、或 `run_command` 生成/删除的），
   结束时会在对话最后列出清单：新建 / 修改 / 删除的路径与行数变化。整轮没动过文件就不显示。
@@ -79,7 +81,9 @@ app/
 │   ├── loader.py                frontmatter 解析、双层发现、受限资源读取
 │   ├── catalog.py               清单 + 用户显式选中正文的 system 段落
 │   ├── matcher.py               关键词自动预选（triggers + 描述兜底）
-│   ├── tools.py                 use_skill / read_skill_file 两个只读工具
+│   ├── permissions.py           allowed/disallowed-tools 裁决与交集规则
+│   ├── scripts.py               脚本发现、固定解释器映射与受限执行
+│   ├── tools.py                 use_skill / read_skill_file / run_skill_script
 │   └── registry.py              双层合并、同名覆盖、禁用、刷新与预选
 ├── agent/                       ★ 编程智能体（不依赖 Qt，可无界面运行）
 │   ├── events.py                事件定义（步骤/工具/结果/结束）
@@ -89,7 +93,7 @@ app/
 │   ├── tools.py                 8 个内置工具与工作区路径约束（含应用数据目录写保护）
 │   ├── syntax.py                tree-sitter 解析：outline/read_symbol/syntax_check
 │   ├── prompts.py               系统提示词（行为纪律 + Skills 使用约定）
-│   └── runtime.py               ReAct 循环（清单/显式正文注入 + 不可压缩指令）
+│   └── runtime.py               ReAct 循环（清单/正文注入 + 不可压缩指令 + 权限裁决）
 ├── workers/task_worker.py       通用异步任务封装（QThread）
 └── ui/
     ├── main_window.py           装配：工作区 + Provider + 事件渲染
@@ -156,7 +160,8 @@ app/
 也没有跨文件引用索引。结果是结构化行号，不会把整份文件塞进上下文。
 
 有可用 skill 时还会注入 `use_skill` 与 `read_skill_file` 两个只读工具（免审批，
-Plan 模式同样可用），详见下节。
+Plan 模式同样可用）；技能包带 `scripts/` 时额外注册 `run_skill_script`（需审批，
+Plan 模式不可见）。详见下节。
 
 #### MCP 工具
 
@@ -193,7 +198,8 @@ Bearer token 的托管服务暂不支持。点「测试连接」会真的连一�
 ```
 <skill 目录>/<name>/
 ├── SKILL.md            # 必需：YAML frontmatter + Markdown 正文
-└── references/         # 可选：按需读取的规范、模板等文本文件
+├── references/         # 可选：按需读取的规范、模板等文本文件
+└── scripts/            # 可选：可执行脚本（.py/.cmd/.bat/.ps1）
 ```
 
 ```markdown
@@ -201,6 +207,11 @@ Bearer token 的托管服务暂不支持。点「测试连接」会真的连一�
 name: code-review
 description: 提交前的代码审查清单，涉及改动评审时使用
 triggers: [代码审查, review]
+allowed-tools:
+  - edit_file
+  - run_command
+disallowed-tools:
+  - grep
 ---
 
 ## 步骤
@@ -209,9 +220,11 @@ triggers: [代码审查, review]
 ```
 
 frontmatter 必需 `name`（小写字母/数字/连字符，且必须与目录名一致）与 `description`；
-可选 `triggers`（简单列表，逗号分隔）供关键词自动预选使用，不写时按描述片段兜底。
-解析器是零依赖的受限实现，只认标量与简单列表，不执行任何代码；多行 YAML 列表
-暂不支持。解析失败的目录不会拖垮其它 skill，设置页会列出具体原因。
+可选 `triggers`（供关键词自动预选）、`allowed-tools`、`disallowed-tools`（见下）。
+解析器是零依赖的受限实现，只认标量、单行 `[a, b]` 与多行 `- item` 列表，
+不执行任何代码；嵌套映射、锚点等复杂 YAML 仍不支持。带参数权限规则
+（如官方的 `Bash(git add *)`）本项目没有等价物，会被丢弃，只保留工具名粒度。
+解析失败的目录不会拖垮其它 skill，设置页会列出具体原因。
 
 **两层目录**：工作区级 `<工作区>/.free-code-monkey/skills/` 与用户级
 `%APPDATA%/FreeCodeMonkey/FreeCodeMonkey/skills/`（由「打开用户级目录」按钮创建）。
@@ -234,6 +247,35 @@ frontmatter 必需 `name`（小写字母/数字/连字符，且必须与目录�
    按 `triggers` / 描述片段匹配任务文本，最多预选 2 个并写回菜单；命中会在对话区
    标注来源，可取消后重新发送。**不会静默注入**正文。
 
+**工具权限（`allowed-tools` / `disallowed-tools`）**
+
+语义按生态惯例：`allowed-tools` 是**本轮预授权免审批**，不是工具白名单。它只有在
+「编辑 → 设置 → Skills」里对该 skill 勾选「信任 allowed-tools」后才生效（持久的
+用户信任开关，默认全部关闭）；免审批效果每次提交任务重新计算、不写进会话、不跨轮
+保留。`disallowed-tools` 才是真正的收紧，命中的工具本轮不可用，**deny 优先于 allow**。
+多个激活 skill 时 deny 取并集、allow 取交集（都取更保守的一侧）；未授权或没声明
+`allowed-tools` 的 skill 不参与交集，避免把整轮锁死。`use_skill` / `read_skill_file`
+受保护、不能被禁用；MCP 工具与 `run_skill_script` 一律不豁免审批；Plan 模式的只读
+边界不受任何字段影响。没有权限字段时，提示词与工具表与二期逐字一致。
+
+强制分两层：显式选择/预选的 skill 在提交时按 `disallowed-tools` **裁剪工具 schema**
+（模型看不到被禁工具）；模型自行 `use_skill` 加载的 skill 因 schema 已绑定，改由
+runtime 在 Plan 检查之后、审批之前**运行时拦截**，越权调用返回可读错误且不弹确认卡。
+`mcp__<server>__*` 这种按 server 的通配可用，`mcp__*` 一律拒绝。
+
+**脚本执行（`scripts/`）**
+
+技能包带可执行脚本时会注册 `run_skill_script(skill, path, args, timeout)`：只接受
+`use_skill` 列出的 `scripts/` 下相对路径，按 skill 根 resolve 后校验越界；解释器固定
+映射（`.py` → 当前 Python，`.cmd/.bat` → `cmd /c`，`.ps1` → `powershell -File`），
+命令与参数用数组传递、**不经 shell 拼接**，参数拒绝 shell 元字符；cwd 是工作区根，
+超时 60 秒（上限 600），输出按 12000 字符截断。每次执行都要确认，确认卡显示脚本
+**绝对路径、来源 skill、参数与源码预览**，「本任务内不再询问」在界面与跨线程审批
+通道两层都被禁用。执行前后比对 SKILL.md 哈希，脚本改写自身指令时会给出醒目告警。
+
+> 脚本没有沙箱：用户级 skill 的脚本位于工作区之外，能读写你用户权限所及的任何文件，
+> 也可能改写 SKILL.md。**审批确认是唯一闸门**，只放你信任的技能包。
+
 | 限额 | 值 |
 |---|---|
 | 清单 | 50 项 / 8000 字符，单条描述 200 字符 |
@@ -242,6 +284,8 @@ frontmatter 必需 `name`（小写字母/数字/连字符，且必须与目录�
 | 用户显式选择 | 3 篇 / 合计 30k 字符（system 段不可压缩，必须封顶） |
 | 关键词自动预选 | 最多 2 个 |
 | 单个资源 | 512KB / 20k 字符 |
+| 可执行脚本 | 每 skill 20 个 / 单文件 512KB / 参数 20 项 × 512 字符 |
+| 审批卡源码预览 | 4000 字符 |
 
 技能正文与其资源在上下文压缩中被标记为**不可压缩**：长任务里普通工具输出会被
 按预算替换成占位符，技能指令则始终保留，避免执行到一半「忘了」规范。同理，这两个
@@ -249,15 +293,18 @@ frontmatter 必需 `name`（小写字母/数字/连字符，且必须与目录�
 改由上表的长度限额负责。显式选择的正文在 system prompt 里，同样不参与压缩，
 且计入上下文进度条的基线。
 
-在「编辑 → 设置 → Skills」可以勾选启停、只读预览正文（含 `triggers`）、重新扫描、
-打开两个目录，以及开启关键词自动预选。启停状态存在应用配置里
-（`skills/disabled_json`），自动匹配开关在 `skills/auto_match_enabled`。
+在「编辑 → 设置 → Skills」可以勾选启停、只读预览正文（含 `triggers`、`allowed-tools`、
+`disallowed-tools` 与脚本清单）、重新扫描、打开两个目录、开启关键词自动预选，以及
+对声明了 `allowed-tools` 的 skill 单独勾选信任授权。启用状态存 `skills/disabled_json`，
+自动匹配开关存 `skills/auto_match_enabled`，授权状态存 `skills/granted_json`（按
+`skill_id`）。授权是持久开关，免审批效果仍只在每轮任务内计算。
 两层目录由 `QFileSystemWatcher` 监听（约 400ms 防抖）：新增/删除技能包或改
 `SKILL.md` 会自动重扫并同步选择器与设置页；任务运行中的重扫只影响下一轮，
 本轮工具表是提交时的快照。工作区切换会重挂监听路径并重扫工作区级目录。
 
-> SKILL.md 正文等同系统提示词，只放你信任的技能包。`scripts/` 首期只列出、不执行，
-> frontmatter 里的 `allowed-tools` 首期解析但不生效——skill 不能放宽审批或越过 Plan 只读。
+> SKILL.md 正文等同系统提示词，只放你信任的技能包；脚本执行与 `allowed-tools`
+> 预授权都建立在这份信任之上。skill 永远不能越过 Plan 只读，也不能为 MCP 工具或
+> 自身脚本免除审批。
 
 #### 安全边界
 
@@ -265,16 +312,20 @@ frontmatter 必需 `name`（小写字母/数字/连字符，且必须与目录�
 - **Plan 模式只读**：Plan 只注册读类工具，写文件与执行命令在模型侧不可见；runtime 另有一道拦截，模型强行调用也会被拒绝且不触发审批。
 - **上下文预算**：按模型上下文窗口的 70% 估算 token（全局缺省 256k 窗口 → 约 179k tokens；按类型默认 128k 则约 90k，按 CJK / 代码混合估算），超出时从最旧的工具输出开始替换成占位提示（模型可重新调用工具取回），不删除消息，避免工具调用链失配。预算随「上下文窗口」设置联动，`AgentRuntime(context_budget=..., context_char_ceiling=...)` 可显式覆盖。
 - **字符兜底**：token 估算对 base64、压缩过的 JS、非 CJK 非拉丁文字会低估，因此再按「预算 token × 2」设一道字符硬上限（全局缺省 358k 字符），超了就按同样顺序裁剪，防止估算失误把窗口撑爆。
-- **审批**：写文件和执行命令每次都要确认——确认卡直接出现在输入框上方，不打断视野；默认焦点在「拒绝」上，Esc 也按拒绝处理；勾选「本任务内不再询问」后同类放行。
+- **审批**：写文件、执行命令与 skill 脚本每次都要确认——确认卡直接出现在输入框上方，不打断视野；默认焦点在「拒绝」上，Esc 也按拒绝处理；勾选「本任务内不再询问」后同类放行。唯一的例外是用户在设置页按 skill 授权过的 `allowed-tools`，其预授权只在本轮生效；skill 脚本与 MCP 工具不提供「不再询问」。
 - **MCP 工具默认需审批**：MCP server 是外部进程，能力不受工作区路径沙箱约束，
   能读写哪里由它自己决定。默认每次调用都要确认，只有显式关掉「逐次确认」才自动执行。
 - **拒绝可反馈**：拒绝结果会作为工具消息回灌，模型知道被拒并会换方案，而不是假装成功。
 - **输出截断**：工具返回最长 12000 字符，grep 最多 80 行，避免撑爆上下文。
 - **超时**：命令默认 60 秒、上限 600 秒，超时强制终止。
-- **Skill 只读且不可自改**：`use_skill` / `read_skill_file` 免审批，但资源路径按 skill 根目录
-  resolve 后校验越界，只放行文本类文件；`edit_file` 拒绝写 `.free-code-monkey/`，
-  避免模型改写自己的 skill（提示词自修改）且改动不进清单。`run_command` 仍能写该目录，
-  由审批确认兜住。
+- **Skill 加载只读、执行另算**：`use_skill` / `read_skill_file` 免审批，资源路径按 skill 根
+  目录 resolve 后校验越界，只放行文本类文件；`edit_file` 拒绝写 `.free-code-monkey/`，
+  避免模型改写自己的 skill（提示词自修改）且改动不进清单。`run_skill_script` 是唯一新增
+  执行面：路径限 `scripts/`、参数数组不经 shell、每次单独审批、禁用「不再询问」，执行
+  前后校验 SKILL.md 哈希并告警。`run_command` 仍能写该目录，由审批确认兜住。
+- **Skill 权限只收紧不放宽边界**：`disallowed-tools` 在提交时裁剪 schema、在运行时拦截
+  越权调用（位置在 Plan 检查之后、审批之前）；`allowed-tools` 只对本轮已授权 skill 的
+  指定工具免审批，MCP 工具、`run_skill_script` 与 Plan 模式一律不受影响。
 - **不可压缩内容有预算代价**：技能正文与资源不参与 `compact_messages` 的裁剪，
   占用固定预算，因此设了清单、正文、激活数与资源大小四道上表所列限额。
 
@@ -331,6 +382,9 @@ python -m venv .venv
    默认由模型按需加载；要强制使用，在输入框点「Skills」按钮勾选后发送即可
    （会话内持续生效）。想让程序按 `triggers` 自动预选，在设置页打开
    「按关键词自动预选 skill」——它只做可取消的预选，不会悄悄注入正文。
+   技能包带 `scripts/` 且声明了 `allowed-tools` 时，预览里能看到脚本清单与权限字段；
+   只有在该页勾选「信任 allowed-tools」后，声明的工具本轮才可免审批（默认全部关闭），
+   脚本执行则始终逐次确认。
 
 会话跟着工作区走：每个工作区目录下有一个 `.free-code-monkey/sessions.json`，
 只装这个目录的会话。把项目目录拷走、备份或换台机器，记录就一起带过去了；
@@ -368,6 +422,9 @@ python -m venv .venv
 .venv\Scripts\python.exe tests\test_skills_settings.py # 设置页：启停落盘、重扫、错误显示、工作区重扫
 .venv\Scripts\python.exe tests\test_skills_stage2.py   # 二期：显式注入、历史隔离、配额去重、匹配规则
 .venv\Scripts\python.exe tests\test_skills_stage2_ui.py # 二期界面：选择器、目录监听、开关、窗口联动
+.venv\Scripts\python.exe tests\test_skills_stage3.py # 三期：多行列表、权限交集、脚本路径与注入防护
+.venv\Scripts\python.exe tests\test_skills_stage3_runtime.py # 三期循环：预授权、运行时拦截、Plan 只读、脚本审批
+.venv\Scripts\python.exe tests\test_skills_stage3_ui.py # 三期界面：授权落盘、审批卡与通道禁用 remember
 ```
 
 `test_ui_run.py` 里唯一被替换的是模型，线程、跨线程信号、确认卡交互、事件渲染都是真的。
@@ -383,9 +440,11 @@ python -m venv .venv
 - 只有语法级理解：没有 LSP，不支持跳转定义、跨文件引用分析或类型推导；
   tree-sitter 目前只接了 Python（加语言只需在 `syntax.py` 的 `GRAMMARS` 里登记）。
 - `langgraph` 已在依赖中但未使用，保留给将来需要多 agent 或断点续跑时替换 `runtime.py`。
-- Skills 的 frontmatter 解析器只支持标量与简单列表；嵌套映射、锚点、多行 YAML 列表
-  会被判为不可用或忽略，需要完整兼容时再引入 `PyYAML`。`scripts/` 不执行，
-  `allowed-tools` 不生效。
+- Skills 的 frontmatter 解析器只支持标量、单行列表与受限的多行 `- item` 列表；嵌套映射、
+  锚点、带参数权限规则（`Bash(git add *)`）仍不兼容，需要完整兼容时再引入 `PyYAML`。
+  权限粒度只到工具名，没有参数级规则；`mcp__*` 这类通配一律拒绝。
+- 脚本执行没有沙箱：解释器固定、参数不经 shell 只是收窄了注入面，脚本内部仍可读写用户
+  权限所及的任何文件并改写 SKILL.md（有哈希告警，但无法阻止）。审批确认是唯一闸门。
 - 关键词自动匹配是子串规则、不做中文分词：描述含糊时仍可能漏触发或误触发，
   所以默认关闭且只做可取消的预选。显式选择的正文在 system prompt 中不可压缩，
   多篇长技能会持续占用上下文预算（靠 3 篇 / 30k 字符上限缓解）。

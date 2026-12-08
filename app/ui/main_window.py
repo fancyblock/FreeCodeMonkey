@@ -51,8 +51,9 @@ from app.core import (
 )
 from app.mcp import McpClientManager, McpServerStore
 from app.mcp.tools import build_mcp_tools
-from app.skills import SkillRegistry, parse_disabled
+from app.skills import SkillRegistry, parse_disabled, parse_granted
 from app.skills.loader import SKILLS_DIR_NAME
+from app.skills.permissions import SkillPolicy
 from app.ui import attention, sound
 from app.ui.agent_bridge import AgentBridge
 from app.ui.dialogs import FilePreviewDialog, SettingsDialog
@@ -86,7 +87,7 @@ from app.ui.widgets import (
 from app.workers import release_handle, run_in_thread
 
 # 会改动工作区文件系统的工具；新增写类工具时要在这里登记
-_MUTATING_TOOLS = frozenset({"edit_file", "run_command"})
+_MUTATING_TOOLS = frozenset({"edit_file", "run_command", "run_skill_script"})
 
 # 下拉框里固定那一项「选择目录…」的标识
 _WORKSPACE_PICK = "__pick_directory__"
@@ -1012,16 +1013,36 @@ class MainWindow(QMainWindow):
         selected_names, auto_matched = self._resolve_selected_skills(task)
         bodies, active_skills = self._skills.selected_text(selected_names)
         preloaded = {skill.name for skill in active_skills}
+        # 每轮新建：allowed-tools 的免审批效果只在本轮生效，既不写进会话，
+        # 也不影响下一轮。granted 本身是设置页里的持久信任开关（默认全关）。
+        policy = SkillPolicy(granted_ids=parse_granted(self._settings.granted_skills_json))
         # Plan 模式一律不注入 MCP 工具：协议里的 readOnlyHint 只是提示，
         # 不能拿它当「只读」的依据。外部工具可能改文件，也绕过路径沙箱。
         mcp_tools = build_mcp_tools(self._mcp, plan_mode=(mode == "plan"))
-        # skill 工具只读、免审批，Plan 模式同样可见；没有 skill 时是空列表
-        skill_tools = self._skills.build_tools(preloaded=preloaded)
+        # skill 的加载/读取工具只读免审批，Plan 模式可见；脚本工具需审批，
+        # Workspace(read_only=True) 会自动剔除它。
+        skill_tools = self._skills.build_tools(
+            preloaded=preloaded,
+            on_activate=policy.activate,
+            workspace_root=self._workspace_root,
+        )
+        extra_tools = [*mcp_tools, *skill_tools]
         try:
+            # 先建一份完整工具表，让策略拿到本轮全部工具名（含 MCP 与 skill 工具），
+            # 才能把 mcp__<server>__* 展开成具体名字；再按 disallowed-tools 的
+            # 裁剪结果重建一份。两次构造只创建 Tool 对象，没有副作用。
+            probe = Workspace(
+                self._workspace_root,
+                read_only=(mode == "plan"),
+                extra_tools=extra_tools,
+            )
+            policy.set_available(tool.name for tool in probe.tools())
+            policy.activate_many(active_skills)
             workspace = Workspace(
                 self._workspace_root,
                 read_only=(mode == "plan"),
-                extra_tools=[*mcp_tools, *skill_tools],
+                extra_tools=extra_tools,
+                allowed_tool_names=policy.allowed_tool_names(),
             )
         except ValueError as exc:
             self._chat_view.append_system(f"工作区不可用：{exc}")
@@ -1052,6 +1073,8 @@ class MainWindow(QMainWindow):
             self._chat_view.append_system(
                 "以下勾选未生效（已停用、不存在或超出本轮上限）：" + "、".join(dropped)
             )
+        if policy.note:
+            self._chat_view.append_system("Skills 权限：" + policy.note)
         # 立刻存档：标题跟着第一条消息定下来，任务中途崩掉也不至于丢掉提问
         self._save_active_session()
         self._files_changed = False
@@ -1078,6 +1101,7 @@ class MainWindow(QMainWindow):
             context_window=config.context_window,
             skill_catalog=self._skills.catalog_text(exclude=preloaded),
             selected_skill_bodies=bodies,
+            skill_policy=policy,
         )
         self._bridge = bridge
         self._runtime = runtime

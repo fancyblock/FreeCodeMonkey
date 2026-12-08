@@ -67,6 +67,19 @@ class Settings:
     def skills_auto_match(self, value: bool) -> None:
         self._q.setValue("skills/auto_match_enabled", bool(value))
 
+    @property
+    def granted_skills_json(self) -> str:
+        """用户信任其 allowed-tools 的 skill id 列表（JSON 字符串）。
+
+        这是持久的信任开关，默认空；「预授权仅本轮有效」由每轮重新构造的
+        SkillPolicy 保证，与本开关是否常驻无关。
+        """
+        return self._q.value("skills/granted_json", "[]", str)
+
+    @granted_skills_json.setter
+    def granted_skills_json(self, value: str) -> None:
+        self._q.setValue("skills/granted_json", value)
+
     # ---- Agent 工作区 ----
     @property
     def workspace_root(self) -> str:

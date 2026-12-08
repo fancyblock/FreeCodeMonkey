@@ -25,7 +25,13 @@ from PyQt6.QtWidgets import (
 )
 
 from app.config import Settings
-from app.skills import SkillRegistry, dump_disabled, parse_disabled
+from app.skills import (
+    SkillRegistry,
+    dump_disabled,
+    dump_granted,
+    parse_disabled,
+    parse_granted,
+)
 from app.ui.theme import set_state
 
 
@@ -41,6 +47,11 @@ class SkillsPage(QWidget):
         super().__init__(parent)
         self._settings = settings
         self._registry = registry
+        # 待落盘的授权状态，按 skill_id 记；默认全部不信任。
+        self._granted: dict[str, bool] = {
+            skill_id: True
+            for skill_id in parse_granted(settings.granted_skills_json)
+        }
         self._build_ui()
         self._connect_signals()
         self._load_list()
@@ -59,9 +70,22 @@ class SkillsPage(QWidget):
         self._preview.setReadOnly(True)
         self._preview.setPlaceholderText("选中左侧的 skill 查看 SKILL.md 正文")
 
+        self._grant_check = QCheckBox(
+            "信任该 skill 的 allowed-tools（授权后声明的工具本轮可免审批）"
+        )
+        self._grant_check.setToolTip(
+            "这是持久的用户信任开关，默认关闭。allowed-tools 只在用户授权后生效，"
+            "且效果每次提交任务重新计算、不跨轮保留；MCP 工具与 skill 脚本始终要确认。"
+        )
+        self._grant_check.setEnabled(False)
+
+        right = QVBoxLayout()
+        right.addWidget(self._preview, 1)
+        right.addWidget(self._grant_check)
+
         columns = QHBoxLayout()
         columns.addWidget(self._list, 1)
-        columns.addWidget(self._preview, 2)
+        columns.addLayout(right, 2)
 
         self._issues_label = QLabel()
         self._issues_label.setWordWrap(True)
@@ -98,6 +122,7 @@ class SkillsPage(QWidget):
 
     def _connect_signals(self) -> None:
         self._list.currentItemChanged.connect(self._on_item_changed)
+        self._grant_check.stateChanged.connect(self._on_grant_changed)
         self._rescan_button.clicked.connect(self._on_rescan)
         self._open_workspace_button.clicked.connect(self._on_open_workspace)
         self._open_user_button.clicked.connect(self._on_open_user)
@@ -146,24 +171,46 @@ class SkillsPage(QWidget):
         set_state(self._issues_label, "danger")
         self._issues_label.show()
 
+    def _current_skill(self):
+        item = self._list.currentItem()
+        if item is None:
+            return None
+        skill_id = item.data(Qt.ItemDataRole.UserRole)
+        return next((s for s in self._registry.skills if s.skill_id == skill_id), None)
+
     @pyqtSlot(QListWidgetItem, QListWidgetItem)
     def _on_item_changed(self, current: QListWidgetItem, previous: QListWidgetItem) -> None:
-        if current is None:
-            self._preview.clear()
-            return
-        skill_id = current.data(Qt.ItemDataRole.UserRole)
-        skill = next((s for s in self._registry.skills if s.skill_id == skill_id), None)
+        skill = self._current_skill()
         if skill is None:
             self._preview.clear()
+            self._grant_check.setEnabled(False)
             return
         triggers_line = f"触发词：{skill.triggers}\n" if skill.triggers else ""
+        allowed = "、".join(skill.allowed_tools) or "（无）"
+        denied = "、".join(skill.disallowed_tools) or "（无）"
+        scripts = "、".join(skill.scripts) or "（无）"
         self._preview.setPlainText(
             f"# {skill.name}（{skill.scope_label}）\n"
             f"描述：{skill.description}\n"
             f"{triggers_line}"
+            f"allowed-tools：{allowed}\n"
+            f"disallowed-tools：{denied}\n"
+            f"scripts/ 可执行脚本：{scripts}\n"
             f"文件：{skill.skill_file}\n\n"
             f"{skill.body}"
         )
+        # 切换选中项时只同步显示，不要反过来把勾选写进待落盘状态
+        self._grant_check.blockSignals(True)
+        self._grant_check.setChecked(self._granted.get(skill.skill_id, False))
+        self._grant_check.setEnabled(bool(skill.allowed_tools))
+        self._grant_check.blockSignals(False)
+
+    @pyqtSlot(int)
+    def _on_grant_changed(self, state: int) -> None:
+        skill = self._current_skill()
+        if skill is None:
+            return
+        self._granted[skill.skill_id] = bool(state)
 
     # ---- 操作 ----
     def _collect_disabled(self) -> set[str]:
@@ -223,6 +270,9 @@ class SkillsPage(QWidget):
         disabled = self._collect_disabled()
         self._settings.disabled_skills_json = dump_disabled(disabled)
         self._settings.skills_auto_match = self._auto_match.isChecked()
+        self._settings.granted_skills_json = dump_granted(
+            {skill_id for skill_id, trusted in self._granted.items() if trusted}
+        )
         self._registry.refresh(disabled=disabled)
         return ""
 

@@ -19,13 +19,18 @@ MAX_SELECTED_CHARS = 30_000
 
 HEADER = """## 可用 Skills
 下面是可按需加载的技能。判断当前任务与某项描述匹配时，先调用 use_skill(name) 读取完整指令，再按其中步骤执行；不匹配就不要加载。
-指令里提到的附属文件用 read_skill_file(skill, path) 读取，path 必须是该技能列出的相对路径，不要猜路径。
-技能正文属于工作约定，与项目代码冲突时以实际代码为准；写文件与执行命令仍需用户确认。"""
+指令里提到的参考文件用 read_skill_file(skill, path) 读取，path 必须是该技能列出的相对路径，不要猜路径。
+scripts/ 下的脚本用 run_skill_script(skill, path, args) 执行，每次都要用户确认；不要读脚本源码当作规范。
+技能正文属于工作约定，与项目代码冲突时以实际代码为准；写文件与执行命令默认仍需用户确认，
+仅当用户在设置里授权了该 skill 的 allowed-tools 时，声明的工具本轮才可能免确认。
+skill 也可能用 disallowed-tools 禁用某些工具；被禁时换用其它工具，不要原样重试。"""
 
 SELECTED_HEADER = """## 本轮用户指定的 Skills
 以下技能由用户在界面上显式选定，正文已完整给出，不要再对这些技能调用 use_skill。
-它们是工作约定：与用户当前任务冲突时以任务为准，不豁免审批，也不改变工具的能力边界。
-需要附属文件时用 read_skill_file(skill, path) 读取，path 必须取自下方列出的相对路径。"""
+它们是工作约定：与用户当前任务冲突时以任务为准；工具能力边界以设置里的授权与
+disallowed-tools 声明为准，不因加载 skill 自动放宽审批或绕过 Plan 模式的只读限制。
+需要参考文件时用 read_skill_file(skill, path) 读取，path 必须取自下方列出的相对路径；
+脚本用 run_skill_script 执行且每次都要确认。"""
 
 
 def _clip(text: str, limit: int) -> str:
@@ -88,5 +93,15 @@ def selected_text(skills: list[Skill]) -> tuple[str, list[Skill]]:
         )
         resources = skill.resources
         if resources:
-            lines.extend(["", "#### 附属文件", *(f"- {path}" for path in resources)])
+            lines.extend(
+                ["", "#### 参考文件（read_skill_file）", *(f"- {path}" for path in resources)]
+            )
+        if skill.scripts:
+            lines.extend(
+                [
+                    "",
+                    "#### 可执行脚本（run_skill_script，每次都要确认）",
+                    *(f"- {path}" for path in skill.scripts),
+                ]
+            )
     return "\n".join(lines), chosen

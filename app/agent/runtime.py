@@ -24,6 +24,7 @@ from langchain_core.messages import (
 )
 
 from app.constants import DEFAULT_CONTEXT_WINDOW
+from app.skills.permissions import SkillPolicy
 
 from . import events as E
 from .approval import ApprovalChannel, ApprovalDecision, ApprovalRequest
@@ -241,6 +242,12 @@ def summarize_call(tool_name: str, args: dict[str, Any]) -> str:
         return f"Skill: {args.get('name', '')}"
     if tool_name == "read_skill_file":
         return f"Skill: {args.get('skill', '')} · {args.get('path', '')}"
+    if tool_name == "run_skill_script":
+        params = args.get("args") or []
+        detail = (
+            f" · {clip_text(json.dumps(params, ensure_ascii=False), 60)}" if params else ""
+        )
+        return f"Skill: {args.get('skill', '')} · {args.get('path', '')}{detail}"
     if tool_name == "edit_file":
         path = str(args.get("path", ""))
         old = args.get("old_string")
@@ -283,6 +290,7 @@ class AgentRuntime:
         context_char_ceiling: int | None = None,
         skill_catalog: str = "",
         selected_skill_bodies: str = "",
+        skill_policy: SkillPolicy | None = None,
     ) -> None:
         if mode not in PROMPTS:
             raise ValueError(f"未知的 agent 模式：{mode}，可选：{'、'.join(PROMPTS)}")
@@ -295,6 +303,9 @@ class AgentRuntime:
         # 提示词与旧版逐字一致。system 段不参与压缩，也不进 run() 返回的历史。
         self._skill_catalog = skill_catalog.strip()
         self._selected_skill_bodies = selected_skill_bodies.strip()
+        # 可变对象：use_skill 按需加载时会原地激活新 skill，后续步骤即时生效。
+        # None 表示本轮没有任何 skill 权限约束，行为与一/二期完全一致。
+        self._skill_policy = skill_policy
         self._context_window = context_window if context_window > 0 else DEFAULT_CONTEXT_WINDOW
         # 预算默认随窗口推导，显式传入时才覆盖（测试与将来的设置项用得上）
         self._context_budget = (
@@ -468,6 +479,7 @@ class AgentRuntime:
         emit(AgentEvent(E.TOOL_CALL, step=step, tool=name, args=args))
 
         tool = self._workspace.get(name)
+        policy = self._skill_policy
         if tool is None:
             available = "、".join(t.name for t in self._workspace.tools())
             result = f"错误：工具 {name} 不存在。可用工具：{available}"
@@ -476,19 +488,25 @@ class AgentRuntime:
                 "错误：Plan 模式只读，不能修改文件或执行命令。"
                 "请把修改计划交给用户，由用户切到 Build 模式执行。"
             )
+        elif policy is not None and policy.is_denied(name):
+            # 运行时拦截：模型自行 use_skill 激活的 skill，schema 已绑定，
+            # 只能在调用前挡住。位置在 Plan 检查之后、审批之前，被禁工具不弹卡。
+            result = policy.denied_reason(name)
         elif tool.requires_approval:
-            decision = self._ask(name, args)
-            if not decision.allowed:
-                reason = decision.reason or "用户未说明原因"
-                emit(AgentEvent(E.DENIED, step=step, tool=name, args=args, text=reason, ok=False))
-                messages.append(
-                    ToolMessage(
-                        content=f"用户拒绝执行该操作（{reason}）。不要原样重试，先说明意图或换方案。",
-                        tool_call_id=call_id,
-                        name=name,
+            preapproved = policy is not None and policy.is_preapproved(name, tool)
+            if not preapproved:
+                decision = self._ask(name, args)
+                if not decision.allowed:
+                    reason = decision.reason or "用户未说明原因"
+                    emit(AgentEvent(E.DENIED, step=step, tool=name, args=args, text=reason, ok=False))
+                    messages.append(
+                        ToolMessage(
+                            content=f"用户拒绝执行该操作（{reason}）。不要原样重试，先说明意图或换方案。",
+                            tool_call_id=call_id,
+                            name=name,
+                        )
                     )
-                )
-                return
+                    return
             self._prepare_write(tool)
             result = self._workspace.call(name, args)
         else:
@@ -549,11 +567,24 @@ class AgentRuntime:
             return []
 
     def _ask(self, tool_name: str, args: dict[str, Any]) -> ApprovalDecision:
+        tool = self._workspace.get(tool_name)
+        source_path = ""
+        extra_detail = ""
+        if tool is not None and tool.approval_detail is not None:
+            try:
+                source_path, extra_detail = tool.approval_detail(args)
+            except Exception:  # noqa: BLE001 - 只读预览失败不该阻断审批
+                source_path, extra_detail = "", ""
+        detail = _format_detail(args)
+        if extra_detail:
+            detail = f"{detail}\n\n{extra_detail}"
         request = ApprovalRequest(
             tool=tool_name,
             args=args,
             title=summarize_call(tool_name, args),
-            detail=_format_detail(args),
+            detail=detail,
+            source_path=source_path,
+            allow_remember=not (tool is not None and tool.no_remember),
         )
         try:
             return self._approval.request(request)

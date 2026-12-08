@@ -44,6 +44,15 @@ def dump_disabled(ids: set[str] | list[str]) -> str:
     return json.dumps(sorted(set(ids)), ensure_ascii=False)
 
 
+def parse_granted(raw: str) -> set[str]:
+    """用户信任 allowed-tools 的 skill id 集合；脏数据一律跳过。"""
+    return parse_disabled(raw)  # 与禁用列表同为 id 字符串集合，容错规则一致
+
+
+def dump_granted(ids: set[str] | list[str]) -> str:
+    return dump_disabled(ids)
+
+
 class SkillRegistry:
     """一次扫描的结果。工作区切换或设置页改动后调用 ``refresh()``。"""
 
@@ -125,8 +134,18 @@ class SkillRegistry:
         """可按需加载的清单；exclude 是已显式加载正文的名字。"""
         return _catalog_text(self.enabled, exclude=exclude)
 
-    def build_tools(self, preloaded: set[str] | None = None) -> list:
-        return build_skill_tools(self.enabled, preloaded=preloaded)
+    def build_tools(
+        self,
+        preloaded: set[str] | None = None,
+        on_activate=None,  # noqa: ANN001 - Callable[[Skill], None]，避免 Qt 依赖
+        workspace_root: Path | str | None = None,
+    ) -> list:
+        return build_skill_tools(
+            self.enabled,
+            preloaded=preloaded,
+            on_activate=on_activate,
+            workspace_root=workspace_root,
+        )
 
     def selected_text(self, names: list[str]) -> tuple[str, list[Skill]]:
         """把用户勾选的名字拼成 system 段落；已停用或不存在的名字静默丢弃。

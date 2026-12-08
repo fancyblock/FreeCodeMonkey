@@ -1,15 +1,17 @@
 """SKILL.md 的发现、解析与受限读取。
 
 一层约定：每个 skill 是一个目录，根目录放 ``SKILL.md``（YAML frontmatter +
-Markdown 正文），同级可以有 ``references/`` 之类的附属文件。
+Markdown 正文），同级可以有 ``references/``（只读参考文件）与 ``scripts/``
+（可执行脚本）。
 
-这里刻意不引入 PyYAML：frontmatter 只需要 name / description 两个标量，
-手写解析器足够覆盖生态里绝大多数 SKILL.md，且不会执行任何代码。
+这里刻意不引入 PyYAML：frontmatter 只需要标量、简单列表与多行 ``- item``
+列表，手写解析器足够覆盖生态里绝大多数 SKILL.md，且不会执行任何代码。
 复杂 YAML（嵌套映射、锚点）解析不出来时，该 skill 会被标为不可用并给出
 原因，而不是悄悄按错误内容加载。
 
 路径安全：所有资源读取都从 skill 根目录出发，resolve 之后必须仍落在根目录内，
-因此 ``..``、绝对路径与指到外面的符号链接一律拒绝。
+因此 ``..``、绝对路径与指到外面的符号链接一律拒绝。脚本进一步限定在
+``scripts/`` 子目录内，且只允许固定解释器映射里的扩展名。
 """
 
 from __future__ import annotations
@@ -20,6 +22,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.constants import APP_NAME, APP_ORG, STORE_DIR_NAME
+
+from .permissions import parse_tool_names
+from .scripts import SCRIPT_DIR_NAME, discover_scripts, script_path as _script_path
 
 SKILL_FILE = "SKILL.md"
 SKILLS_DIR_NAME = "skills"
@@ -74,11 +79,17 @@ class Skill:
     body: str = ""
     # frontmatter 的可选 triggers：给关键词自动预选用，不参与渐进式披露
     triggers: str = ""
+    # 三期的权限声明：allowed-tools 是预授权（须用户授权且仅本轮），
+    # disallowed-tools 才是收紧。空元组表示「不施加任何约束」。
+    allowed_tools: tuple[str, ...] = ()
+    disallowed_tools: tuple[str, ...] = ()
+    # scripts/ 下可执行脚本的相对路径清单（发现阶段扫描，不来自 frontmatter）
+    scripts: tuple[str, ...] = ()
     truncated: bool = False
 
     @property
     def skill_id(self) -> str:
-        """稳定 id，用于禁用状态与双层覆盖比较。"""
+        """稳定 id，用于禁用状态、授权状态与双层覆盖比较。"""
         return f"{self.scope}:{self.name}"
 
     @property
@@ -86,13 +97,22 @@ class Skill:
         return "工作区" if self.scope == SCOPE_WORKSPACE else "用户级"
 
     @property
+    def has_permissions(self) -> bool:
+        return bool(self.allowed_tools or self.disallowed_tools)
+
+    @property
     def resources(self) -> list[str]:
-        """可按需读取的附属文本文件（相对 skill 根目录）。"""
+        """可按需读取的只读参考文件（相对 skill 根目录）。
+
+        ``scripts/`` 下的文件刻意不列进来：它们是执行单元，列在附属文件里
+        会诱使模型把脚本源码当成规范文档读。脚本清单见 :attr:`scripts`。
+        """
         base = self.root.resolve()
         found: list[str] = []
         for dirpath, dirnames, filenames in os.walk(base):
             dirnames[:] = sorted(
-                d for d in dirnames if not d.startswith(".") and d != "__pycache__"
+                d for d in dirnames
+                if not d.startswith(".") and d != "__pycache__" and d != SCRIPT_DIR_NAME
             )
             for filename in sorted(filenames):
                 if filename.startswith(".") or filename == SKILL_FILE:
@@ -104,6 +124,10 @@ class Skill:
                 if len(found) >= MAX_RESOURCE_LIST:
                     return found
         return found
+
+    def script_path(self, raw: str) -> Path:
+        """把模型给的脚本路径收敛到 ``<root>/scripts/`` 内；失败抛 ScriptError。"""
+        return _script_path(self, raw)
 
     def resource_path(self, raw: str) -> Path:
         """把模型给的相对路径收敛到 skill 根目录内。"""
@@ -177,7 +201,13 @@ def _scalar(value: str) -> str:
 
 
 def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
-    """拆出 frontmatter 与正文。只认标量与简单列表，不解析嵌套结构。"""
+    """拆出 frontmatter 与正文。
+
+    只认标量、单行 ``[a, b]``、多行 ``- a`` 列表与折叠文本（``>`` / ``|``）；
+    嵌套映射、锚点等复杂结构仍按「跳过该行」处理，不把整份 skill 判死。
+    多行列表会拼成与单行列表相同的 ``"a, b"`` 字符串，调用方用
+    :func:`parse_tool_names` 还原成元组。
+    """
     lines = text.lstrip("\ufeff").splitlines()
     if not lines or lines[0].strip() != "---":
         raise SkillParseError("缺少 YAML frontmatter（首行必须是 ---）")
@@ -192,16 +222,32 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
     meta: dict[str, str] = {}
     folded_key = ""
     folded: list[str] = []
-    for line in lines[1:end]:
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        if line[:1].isspace() and folded_key:
-            folded.append(line.strip())
-            continue
+    list_key = ""
+    list_items: list[str] = []
+
+    def flush() -> None:
+        nonlocal folded_key, folded, list_key, list_items
         if folded_key:
             meta[folded_key] = " ".join(folded).strip()
             folded_key, folded = "", []
-        matched = _KEY_PATTERN.match(line.strip())
+        if list_key:
+            meta[list_key] = ", ".join(list_items)
+            list_key, list_items = "", []
+
+    for line in lines[1:end]:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if list_key and (stripped == "-" or stripped.startswith("- ")):
+            item = stripped[1:].strip()
+            if item:
+                list_items.append(_scalar(item))
+            continue
+        if line[:1].isspace() and folded_key:
+            folded.append(stripped)
+            continue
+        flush()
+        matched = _KEY_PATTERN.match(stripped)
         if not matched:
             # 复杂 YAML 行：跳过而不是把整份 skill 判死
             continue
@@ -209,9 +255,12 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
         if value in (">", "|", ">-", "|-", ">+", "|+"):
             folded_key = key
             continue
+        if value == "":
+            # 空值：后面跟 - item 就是多行列表，否则落成空串（与旧行为一致）
+            list_key = key
+            continue
         meta[key] = _scalar(value)
-    if folded_key:
-        meta[folded_key] = " ".join(folded).strip()
+    flush()
 
     return meta, "\n".join(lines[end + 1:]).strip()
 
@@ -232,6 +281,9 @@ def load_skill(directory: Path, scope: str) -> Skill:
     name = meta.get("name", "").strip()
     description = meta.get("description", "").strip()
     triggers = meta.get("triggers", "").strip()[:MAX_TRIGGERS_CHARS]
+    # 官方字段带连字符；连字符在 _KEY_PATTERN 里是合法 key 字符
+    allowed_tools = parse_tool_names(meta.get("allowed-tools", ""))
+    disallowed_tools = parse_tool_names(meta.get("disallowed-tools", ""))
     if not name:
         raise SkillParseError("frontmatter 缺少 name")
     if not _NAME_PATTERN.match(name):
@@ -257,6 +309,9 @@ def load_skill(directory: Path, scope: str) -> Skill:
         skill_file=skill_file.resolve(),
         body=body,
         triggers=triggers,
+        allowed_tools=allowed_tools,
+        disallowed_tools=disallowed_tools,
+        scripts=discover_scripts(directory.resolve()),
         truncated=truncated,
     )
 

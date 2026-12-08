@@ -40,7 +40,9 @@ class AgentBridge(QObject):
     def request(self, req: ApprovalRequest) -> ApprovalDecision:
         """阻塞直到用户在界面上做出选择。超时按拒绝处理。"""
         with self._lock:
-            if req.tool in self._remembered:
+            # 按工具名缓存的「不再询问」对按具体目标逐个确认的工具无效：
+            # 否则用户勾一次就会放行本轮所有 skill 的所有脚本。
+            if req.allow_remember and req.tool in self._remembered:
                 return ApprovalDecision(allowed=True, reason="本会话已允许该类操作")
             signal_done = threading.Event()
             box: dict[str, Any] = {}
@@ -61,7 +63,7 @@ class AgentBridge(QObject):
         decision = box.get("decision")
         if not isinstance(decision, ApprovalDecision):
             return ApprovalDecision(allowed=False, reason="未收到确认结果")
-        if decision.allowed and decision.remember:
+        if decision.allowed and decision.remember and req.allow_remember:
             with self._lock:
                 self._remembered.add(req.tool)
         return decision
