@@ -83,6 +83,7 @@ from app.ui.widgets import (
     PromptInput,
     PromptList,
     SessionList,
+    SkillPanel,
 )
 from app.workers import release_handle, run_in_thread
 
@@ -113,6 +114,8 @@ class MainWindow(QMainWindow):
         self._active_handles: list = []
         # 会话内的多轮消息（不持久化）
         self._history: list[BaseMessage] = []
+        # 每个会话在右侧 Skills 面板里取消的 skill_id；只在内存里，不写配置
+        self._session_excluded: dict[str, set[str]] = {}
         self._runtime: AgentRuntime | None = None
         self._bridge: AgentBridge | None = None
         self._workspace_root = self._initial_workspace()
@@ -146,6 +149,7 @@ class MainWindow(QMainWindow):
         self._prompt_list = PromptList()
         self._session_list = SessionList()
         self._file_tree = FileTree()
+        self._skill_panel = SkillPanel()
         self._provider_combo = QComboBox()
         self._workspace_combo = QComboBox()
 
@@ -166,7 +170,8 @@ class MainWindow(QMainWindow):
     # ---- 构建 ----
     def _build_ui(self) -> None:
         self.setWindowTitle(f"{APP_NAME}  v{APP_VERSION}")
-        self.resize(1120, 760)
+        # 右侧多了 Skills 栏，初始宽度留出对话区的空间
+        self.resize(1240, 760)
 
         # 下拉框列出用过的目录和固定的「选择目录…」；长路径靠悬停看全
         self._workspace_combo.setSizeAdjustPolicy(
@@ -212,14 +217,18 @@ class MainWindow(QMainWindow):
         left.setSizes([250, 220, 160])
         left.setHandleWidth(6)
 
-        # 左侧整列横跨对话区与输入框；窗口变窄时优先压缩对话区
+        # 三栏：左列（文件/会话/提示词） / 对话+输入 / 右侧 Skills 勾选栏。
+        # 右栏可以拖到 0 隐藏，也可以用「编辑 → Skills 面板」切换显隐。
         body = QSplitter(Qt.Orientation.Horizontal)
         body.addWidget(left)
         body.addWidget(splitter)
+        body.addWidget(self._skill_panel)
         body.setStretchFactor(0, 0)
         body.setStretchFactor(1, 1)
+        body.setStretchFactor(2, 0)
         body.setCollapsible(0, False)
-        body.setSizes([270, 800])
+        body.setCollapsible(2, True)
+        body.setSizes([250, 720, 230])
         body.setHandleWidth(6)
         self._body_splitter = body
         self._left_splitter = left
@@ -251,6 +260,12 @@ class MainWindow(QMainWindow):
         self._about_action = QAction("关于", self)
         self._about_action.triggered.connect(self._show_about)
 
+        self._skills_panel_action = QAction("Skills 面板", self)
+        self._skills_panel_action.setCheckable(True)
+        self._skills_panel_action.setChecked(True)
+        self._skills_panel_action.setToolTip("显示或隐藏右侧的 Skills 会话勾选栏")
+        self._skills_panel_action.triggered.connect(self._on_toggle_skills_panel)
+
         self._quit_action = QAction("退出", self)
         self._quit_action.triggered.connect(self.close)
 
@@ -263,6 +278,7 @@ class MainWindow(QMainWindow):
         edit_menu = self.menuBar().addMenu("编辑")
         edit_menu.addAction(self._clear_action)
         edit_menu.addAction(self._settings_action)
+        edit_menu.addAction(self._skills_panel_action)
 
         help_menu = self.menuBar().addMenu("帮助")
         help_menu.addAction(self._about_action)
@@ -280,6 +296,7 @@ class MainWindow(QMainWindow):
         self._session_list.export_current_requested.connect(self._on_export_current)
         self._session_list.export_all_requested.connect(self._on_export_all)
         self._file_tree.file_activated.connect(self._open_preview)
+        self._skill_panel.excluded_changed.connect(self._on_panel_excluded_changed)
         self._provider_combo.currentIndexChanged.connect(self._on_provider_changed)
 
     # ---- Provider ----
@@ -464,7 +481,10 @@ class MainWindow(QMainWindow):
         watcher = getattr(self, "_skills_watcher", None)
         if watcher is not None:
             watcher.set_dirs([self._skills.workspace_dir, self._skills.user_dir])
-        # 工作区一换就是另一组会话：勾选不带过去
+        # 工作区一换就是另一组会话：本轮强制加载与会话级排除都不带过去
+        self._session_excluded.clear()
+        self._skills.set_session_excluded(())
+        self._skill_panel.set_excluded(())
         self._prompt_input.clear_skill_selection()
         self._sync_skills()
         self._files_changed = False
@@ -487,14 +507,53 @@ class MainWindow(QMainWindow):
         self._skills_watcher.changed.connect(self._on_skills_changed)
 
     def _sync_skills(self, announce: bool = True) -> None:
-        """扫描结果变化后同步选择器；任务运行中只改选项，不抢状态栏。"""
-        self._prompt_input.set_skills(self._skills.enabled)
+        """扫描/停用变化后同步右侧面板与输入框菜单。
+
+        面板列出全部 skill（含停用），菜单只列本会话可用项；任务运行中
+        只改选项，不抢状态栏。
+        """
+        overridden = self._skills.overridden
+        note = "同名覆盖（工作区优先）：" + "、".join(overridden) if overridden else ""
+        self._skill_panel.set_skills(
+            self._skills.skills, self._skills.disabled, note=note
+        )
+        # set_skills 会丢掉已消失或已停用的排除项，用清理后的集合同步下游
+        self._apply_skill_exclusion(self._skill_panel.excluded())
         if announce:
             self.statusBar().showMessage(
-                f"Skills：{len(self._skills.enabled)} 个可用"
+                f"Skills：本会话 {len(self._skills.available)} / 启用 {len(self._skills.enabled)} 个可用"
                 + (f"，{len(self._skills.issues)} 项未能加载" if self._skills.issues else ""),
                 6000,
             )
+
+    def _apply_skill_exclusion(
+        self, ids: set[str] | list[str], *, announce: bool = False
+    ) -> None:
+        """把面板的排除集合灌进 registry 与输入框菜单。
+
+        只改内存状态：右侧面板的选择按会话保存在 ``_session_excluded``，
+        由调用方在用户真正改勾选时写入。
+        """
+        excluded = set(ids)
+        self._skills.set_session_excluded(excluded)
+        self._prompt_input.set_skills(self._skills.available)
+        if announce:
+            self.statusBar().showMessage(
+                f"本会话 Skills：{len(self._skills.available)} 个可用，下一轮任务生效",
+                5000,
+            )
+
+    @pyqtSlot(list)
+    def _on_panel_excluded_changed(self, ids: list) -> None:
+        """用户改了勾选：按会话记住，并立刻更新下一轮工具表的数据源。"""
+        excluded = {item for item in ids if isinstance(item, str)}
+        self._session_excluded[self._active_session_id] = excluded
+        self._apply_skill_exclusion(excluded, announce=True)
+
+    @pyqtSlot(bool)
+    def _on_toggle_skills_panel(self, visible: bool) -> None:
+        """「编辑 → Skills 面板」：隐藏时 splitter 会让对话区自动占满。"""
+        self._skill_panel.setVisible(visible)
 
     @pyqtSlot()
     def _on_skills_changed(self) -> None:
@@ -708,6 +767,10 @@ class MainWindow(QMainWindow):
         self._files_changed = False
         self._prompt_input.reset_context()
         self._prompt_input.clear_skill_selection()
+        # 会话各自的 Skills 选择：新建会话没有记录就是全部可用
+        excluded = set(self._session_excluded.get(session.id, ()))
+        self._skill_panel.set_excluded(excluded)
+        self._apply_skill_exclusion(self._skill_panel.excluded())
         # 进度条左边的 token 标签跟着换：这一轮多少 + 整个会话多少
         self._prompt_input.set_token_usage(
             session.last_tokens_in,
@@ -816,6 +879,7 @@ class MainWindow(QMainWindow):
         sessions = self._workspace_sessions()
         index = sessions.index(target) if target in sessions else 0
         self._sessions.remove(target)
+        self._session_excluded.pop(session_id, None)
         remaining = [session for session in sessions if session.id != target.id]
 
         if not remaining:
@@ -1071,7 +1135,8 @@ class MainWindow(QMainWindow):
         dropped = [name for name in selected_names if name not in preloaded]
         if dropped:
             self._chat_view.append_system(
-                "以下勾选未生效（已停用、不存在或超出本轮上限）：" + "、".join(dropped)
+                "以下勾选未生效（已停用、本会话已取消、不存在或超出本轮上限）："
+                + "、".join(dropped)
             )
         if policy.note:
             self._chat_view.append_system("Skills 权限：" + policy.note)
@@ -1085,6 +1150,8 @@ class MainWindow(QMainWindow):
         )
         self._prompt_input.clear()
         self._prompt_input.set_running(True)
+        # 本轮工具表已经绑定：禁用右侧勾选，避免界面看起来即时生效
+        self._skill_panel.set_checks_enabled(False)
         detail = mode if not effort else f"{mode} · 推理强度 {self._prompt_input.effort_label()}"
         self.statusBar().showMessage(f"正在调用 {config.name}（{detail}）…")
 
@@ -1294,6 +1361,7 @@ class MainWindow(QMainWindow):
         self._prompt_input.clear_approval()
         self._restore_input_pane()
         self._prompt_input.set_running(False)
+        self._skill_panel.set_checks_enabled(True)
         self._session_list.set_running(None)
         self.statusBar().showMessage(status)
 
@@ -1335,6 +1403,10 @@ class MainWindow(QMainWindow):
         self._prompt_list.clear_prompts()
         self._prompt_input.reset_context()
         self._prompt_input.clear_skill_selection()
+        # 清空对话等于回到这一轮的初始状态：会话级排除也一并复位
+        self._session_excluded.pop(self._active_session_id, None)
+        self._skill_panel.set_excluded(())
+        self._apply_skill_exclusion(())
         self._chat_view.clear_history()
         # 内容清空了，标题也要跟着回到默认值；用量归零，下一轮重新累计
         session = self._active_session()
