@@ -1,6 +1,7 @@
 @echo off
 title FreeCodeMonkey
-rem Double-click launcher. Keeps the console open so errors remain visible.
+rem Debug launcher: keeps the console open so errors remain visible.
+rem For everyday use double-click run_silent.vbs instead -- no console window at all.
 setlocal EnableExtensions
 
 cd /d "%~dp0"

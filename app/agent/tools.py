@@ -469,6 +469,8 @@ class Workspace:
                 errors="replace",
                 timeout=timeout,
                 stdin=subprocess.DEVNULL,
+                # 窗口化运行（pythonw）时不加这个，每条命令都会闪一个黑框。
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
         except subprocess.TimeoutExpired:
             raise ToolError(

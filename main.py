@@ -1,20 +1,30 @@
 """FreeCodeMonkey 应用入口。
 
-运行：python main.py
+运行方式二选一：
+
+- ``python main.py``：带控制台，traceback 直接打在窗口里，调试用。
+- 双击 ``run_silent.vbs``：用 ``pythonw`` 启动，全程没有命令行窗口。
 """
 
 from __future__ import annotations
 
 import sys
 
-from PyQt6.QtWidgets import QApplication
+# 必须在 PyQt6 与其它 app 模块之前：pythonw 下进程没有控制台，sys.stdout /
+# sys.stderr 是 None，任何在导入期往标准流写东西的库都会抛 AttributeError。
+# 有控制台时这一步是空操作。
+from app import runtime
 
-from app.config import Settings
-from app.constants import APP_NAME, APP_ORG, APP_VERSION
-from app.core import ProviderManager
-from app.ui import MainWindow
-from app.ui.branding import app_icon
-from app.ui.theme import apply_theme
+runtime.prepare_gui_run()
+
+from PyQt6.QtWidgets import QApplication  # noqa: E402  必须在 runtime 之后
+
+from app.config import Settings  # noqa: E402
+from app.constants import APP_NAME, APP_ORG, APP_VERSION  # noqa: E402
+from app.core import ProviderManager  # noqa: E402
+from app.ui import MainWindow  # noqa: E402
+from app.ui.branding import app_icon  # noqa: E402
+from app.ui.theme import apply_theme  # noqa: E402
 
 
 def main() -> int:

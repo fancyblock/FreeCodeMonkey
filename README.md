@@ -385,9 +385,33 @@ Ollama 走 `/api/tags`，Anthropic 走 `/v1/models`；8 秒超时，401/404/响�
 python -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 
-# 启动应用（Windows）：可直接双击 run.bat
+# 日常使用（Windows）：双击 run_silent.vbs，用 pythonw 启动，没有命令行窗口
+# 调试用：python.exe 启动会保留控制台，traceback 直接打在窗口里
 .venv\Scripts\python.exe main.py
 ```
+
+**为什么有两个启动入口**：`python.exe` 是控制台程序，直接跑一定带一个黑框；
+`run_silent.vbs` 用 `pythonw.exe`（窗口化解释器）起 `main.py`，全程没有窗口。
+无控制台时 `sys.stdout` 是 `None`，所以 `app/runtime.py` 里做了三件事：把标准流
+重定向到 `.free-code-monkey/logs/app.log`、装 excepthook（崩溃写日志并弹窗，
+而不是无声退出）、给所有子进程补 `CREATE_NO_WINDOW`（否则 agent 执行的命令、
+MCP stdio server、skill 脚本会各自闪一个黑框）。退出码非 0 时 `run_silent.vbs`
+自己也会弹窗提示。
+
+要发给不装 Python 的人，用 PyInstaller 打成窗口化 exe（`--noconsole` 就是「不要
+命令行窗口」的打包开关）：
+
+```bash
+.venv\Scripts\python.exe -m pip install pyinstaller
+.venv\Scripts\pyinstaller.exe --noconsole --name FreeCodeMonkey ^
+  --icon icon.png --add-data "app/ui/assets;app/ui/assets" ^
+  --add-data "sound;sound" main.py
+```
+
+langchain / langgraph / mcp 这类靠动态 import 的库可能要补
+`--collect-all langchain`、`--collect-all langgraph`、`--collect-all mcp`，
+否则打包能过、运行时才报找不到模块。打包后没有控制台，问题只能去
+`.free-code-monkey/logs/app.log` 看。
 
 1. 进入「编辑 → 设置」，点「添加」创建 Provider，选类型、填表单，可先「测试连接」再保存。
 2. 顶部「使用模型」切换配置；「工作区」下拉框切换用过的目录，选「选择目录…」指定 agent 可以操作的项目根目录。
