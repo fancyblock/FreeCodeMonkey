@@ -16,6 +16,16 @@ from unittest import mock
 from app import runtime
 
 
+class NullWriter:
+    """模拟 PyInstaller ``--windowed`` 引导装上的空写对象（按类名识别）。"""
+
+    def write(self, text: str) -> int:
+        return len(text)
+
+    def flush(self) -> None:
+        return None
+
+
 class WindowedRunTests(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
@@ -59,6 +69,27 @@ class WindowedRunTests(unittest.TestCase):
         self.assertIn("ValueError: boom", text)
         # 崩溃要弹窗告知用户，而不是无声退出
         dialog.assert_called_once()
+
+    def test_pyinstaller_null_writer_is_detected(self) -> None:
+        """打包后的 --windowed 程序标准流不是 None，而是吞掉写入的 NullWriter。"""
+        fake = NullWriter()
+        with mock.patch.object(sys, "stdout", fake), mock.patch.object(
+            sys, "stderr", fake
+        ):
+            sink = None
+            try:
+                self.assertEqual(runtime.prepare_gui_run(), runtime.LOG_FILE)
+                self.assertIsNot(sys.stdout, fake)  # 黑洞被换成了真文件
+                print("rescued from null writer")
+            finally:
+                sink = sys.stdout
+        if sink is not None:
+            sink.close()
+
+        self.assertIn(
+            "rescued from null writer",
+            runtime.LOG_FILE.read_text(encoding="utf-8"),
+        )
 
 
 class HideChildConsoleTests(unittest.TestCase):

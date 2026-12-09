@@ -25,8 +25,21 @@ from typing import Any
 
 _APP_ROOT = Path(__file__).resolve().parent.parent
 
-# 日志落在仓库根目录下，和会话存储同级；.gitignore 已经忽略这个目录与 *.log。
-LOG_DIR = _APP_ROOT / ".free-code-monkey" / "logs"
+
+def _default_log_dir() -> Path:
+    """日志目录。
+
+    源码运行时落在仓库根目录下，和会话存储同级；打包成 exe 后 ``__file__`` 指向
+    PyInstaller 的临时解包目录（进程退出即删），所以改用 ``%LOCALAPPDATA%``。
+    """
+    if getattr(sys, "frozen", False):
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home())
+        return Path(base) / "FreeCodeMonkey" / "logs"
+    return _APP_ROOT / ".free-code-monkey" / "logs"
+
+
+# .gitignore 已经忽略这个目录与 *.log。
+LOG_DIR = _default_log_dir()
 LOG_FILE = LOG_DIR / "app.log"
 
 _prepared = False
@@ -37,6 +50,31 @@ def log_file() -> Path:
     return LOG_FILE
 
 
+def _windowed_process() -> bool:
+    """当前进程是不是「没有控制台」的窗口化进程。
+
+    只看标准流，不去问 Win32：Git Bash 这类环境本来就没有控制台窗口，
+    ``GetConsoleWindow()`` 会返回 0，拿它判断会把正常的 ``python main.py``
+    误判成窗口化、把终端输出吞进日志文件。
+
+    两种真实情况：
+
+    - ``pythonw.exe``：``sys.stdout`` / ``sys.stderr`` 是 ``None``。
+    - PyInstaller ``--windowed`` 产物：引导程序把它们换成 ``NullWriter``。
+    """
+    streams = (sys.stdout, sys.stderr)
+    return any(stream is None or _discards_output(stream) for stream in streams)
+
+
+def _discards_output(stream: Any) -> bool:
+    """是不是 Python 空写的「黑洞」流。
+
+    PyInstaller 的 ``--windowed`` 引导会把 ``sys.stdout`` / ``sys.stderr`` 换成自己
+    的 ``NullWriter``，写入既不报错也不落地——比 ``None`` 更隐蔽，所以要单独识别。
+    """
+    return type(stream).__name__ == "NullWriter"
+
+
 def prepare_gui_run() -> Path | None:
     """把进程调整成「没有控制台」也能正常跑的状态。
 
@@ -45,8 +83,7 @@ def prepare_gui_run() -> Path | None:
     """
     global _prepared
 
-    # 窗口化进程没有控制台，两个标准流都是 None；只要少一个就按窗口化处理。
-    if sys.stdout is not None and sys.stderr is not None:
+    if not _windowed_process():
         return None  # 有控制台，一切照旧
     if _prepared:
         return LOG_FILE
@@ -72,10 +109,10 @@ def _open_sink() -> Any:
 
 def _redirect_std_streams() -> None:
     sink = _open_sink()
-    if sys.stdout is None:
-        sys.stdout = sink
-    if sys.stderr is None:
-        sys.stderr = sink
+    for name in ("stdout", "stderr"):
+        stream = getattr(sys, name)
+        if stream is None or _discards_output(stream):
+            setattr(sys, name, sink)
 
 
 # ---- 崩溃上报 --------------------------------------------------------------

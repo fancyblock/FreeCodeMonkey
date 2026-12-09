@@ -398,20 +398,19 @@ python -m venv .venv
 MCP stdio server、skill 脚本会各自闪一个黑框）。退出码非 0 时 `run_silent.vbs`
 自己也会弹窗提示。
 
-要发给不装 Python 的人，用 PyInstaller 打成窗口化 exe（`--noconsole` 就是「不要
-命令行窗口」的打包开关）：
+要发给不装 Python 的人，用 PyInstaller 打成窗口化 exe（`--windowed` 就是
+「不要命令行窗口」的打包开关，参数细节都在 `build_exe.py` 里）：
 
 ```bash
 .venv\Scripts\python.exe -m pip install pyinstaller
-.venv\Scripts\pyinstaller.exe --noconsole --name FreeCodeMonkey ^
-  --icon icon.png --add-data "app/ui/assets;app/ui/assets" ^
-  --add-data "sound;sound" main.py
+.venv\Scripts\python.exe build_exe.py            # 目录模式：dist\FreeCodeMonkey\，启动 1-2 秒
+.venv\Scripts\python.exe build_exe.py --onefile  # 单文件：dist\FreeCodeMonkey.exe，启动要解包
 ```
 
-langchain / langgraph / mcp 这类靠动态 import 的库可能要补
-`--collect-all langchain`、`--collect-all langgraph`、`--collect-all mcp`，
-否则打包能过、运行时才报找不到模块。打包后没有控制台，问题只能去
-`.free-code-monkey/logs/app.log` 看。
+默认目录模式的启动速度明显更好，分发时把 `dist\FreeCodeMonkey\` 整个目录压成 zip
+即可。`--onefile` 出来的单文件方便传，但每次启动都要把上百 MB 解包到 temp，首屏会
+慢几秒。两种模式下崩溃日志都在 `%LOCALAPPDATA%\FreeCodeMonkey\logs\app.log`
+（冻结后 `__file__` 指向临时解包目录，所以日志没放在程序旁边）。
 
 1. 进入「编辑 → 设置」，点「添加」创建 Provider，选类型、填表单，可先「测试连接」再保存。
 2. 顶部「使用模型」切换配置；「工作区」下拉框切换用过的目录，选「选择目录…」指定 agent 可以操作的项目根目录。
