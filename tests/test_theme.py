@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+import tempfile
 import unittest
 from dataclasses import fields
 from pathlib import Path
@@ -15,21 +16,29 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from PyQt6.QtCore import QSettings
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import QApplication
 
+from app.config import Settings
+from app.constants import THEME_DARK, THEME_LIGHT, THEME_SYSTEM
 from app.ui.icons import clear_cache, icon
 from app.ui.theme import (
     CONTEXT_DANGER_PERCENT,
     CONTEXT_WARN_PERCENT,
+    DARK,
     LIGHT,
     Palette,
     apply_theme,
+    apply_theme_mode,
     build_qss,
     context_level,
     mono_font,
     palette,
+    palette_for_mode,
     set_palette,
+    system_is_dark,
+    theme_signals,
     ui_font,
 )
 from app.ui.widgets import ChatView, PromptInput
@@ -88,6 +97,74 @@ class ThemeTest(unittest.TestCase):
         self.assertEqual(palette(), LIGHT)
         self.assertEqual(self.app.styleSheet(), build_qss(LIGHT))
 
+    def test_dark_palette_tokens_are_hex_and_distinct(self) -> None:
+        for field in fields(Palette):
+            if field.name == "name":
+                continue
+            value = getattr(DARK, field.name)
+            self.assertRegex(value, r"^#[0-9a-f]{6}$", f"{field.name} = {value}")
+        self.assertNotEqual(DARK.bg, LIGHT.bg)
+        self.assertNotEqual(DARK.text, LIGHT.text)
+        self.assertNotEqual(DARK.accent, LIGHT.accent)
+
+    def test_dark_qss_uses_dark_tokens(self) -> None:
+        qss = build_qss(DARK)
+        self.assertIn(DARK.bg, qss)
+        self.assertIn(DARK.accent, qss)
+        self.assertNotIn(LIGHT.bg, qss)
+        for selector in ("QPushButton#primary", "QTextBrowser", "QToolTip"):
+            self.assertIn(selector, qss)
+
+    def test_palette_for_mode(self) -> None:
+        self.assertIs(palette_for_mode(THEME_LIGHT), LIGHT)
+        self.assertIs(palette_for_mode(THEME_DARK), DARK)
+        self.assertIs(palette_for_mode("not-a-mode"), LIGHT)
+
+    def test_palette_for_mode_system_follows_hint(self) -> None:
+        import app.ui.theme as theme_module
+
+        original = theme_module.system_is_dark
+        try:
+            theme_module.system_is_dark = lambda: True
+            self.assertIs(palette_for_mode(THEME_SYSTEM), DARK)
+            theme_module.system_is_dark = lambda: False
+            self.assertIs(palette_for_mode(THEME_SYSTEM), LIGHT)
+            self.assertIs(palette_for_mode(THEME_SYSTEM), DARK if system_is_dark() else LIGHT)
+        finally:
+            theme_module.system_is_dark = original
+
+    def test_apply_theme_mode_broadcasts_change(self) -> None:
+        seen: list[int] = []
+
+        def handler() -> None:
+            seen.append(1)
+
+        theme_signals().changed.connect(handler)
+        try:
+            result = apply_theme_mode(self.app, THEME_DARK)
+            self.assertIs(result, DARK)
+            self.assertIs(palette(), DARK)
+            self.assertIn(DARK.bg, self.app.styleSheet())
+            self.assertEqual(len(seen), 1)
+        finally:
+            theme_signals().changed.disconnect(handler)
+            apply_theme(self.app, LIGHT)
+
+    def test_chat_view_repaints_on_theme_change(self) -> None:
+        view = ChatView()
+        view.append_message("user", "hello")
+        self.assertIn(LIGHT.surface_alt, view.toHtml())
+        try:
+            apply_theme_mode(self.app, THEME_DARK)
+            html = view.toHtml()
+            self.assertIn(DARK.surface_alt, html)
+            self.assertNotIn(LIGHT.surface_alt, html)
+            self.assertIn("hello", html)
+            self.assertTrue(view.scroll_to_mark("msg-0"))
+        finally:
+            apply_theme(self.app, LIGHT)
+            view.close()
+
     def test_fonts_prefer_cjk_and_monospace(self) -> None:
         ui = ui_font(10)
         mono = mono_font(9)
@@ -142,6 +219,34 @@ class ThemeTest(unittest.TestCase):
             if re.search(r"\.setStyleSheet\(", text):
                 offenders.append(str(path.relative_to(_APP_ROOT)))
         self.assertEqual(offenders, [])
+
+
+class ThemeSettingsTest(unittest.TestCase):
+    """主题模式通过 QSettings 持久化，非法值回落到跟随系统。"""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self._path = Path(self._tmp.name) / "settings.ini"
+        self.settings = Settings(
+            QSettings(str(self._path), QSettings.Format.IniFormat)
+        )
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _reopen(self) -> Settings:
+        return Settings(QSettings(str(self._path), QSettings.Format.IniFormat))
+
+    def test_theme_mode_default_and_roundtrip(self) -> None:
+        self.assertEqual(self.settings.theme_mode, THEME_SYSTEM)
+        for mode in (THEME_LIGHT, THEME_DARK, THEME_SYSTEM):
+            self.settings.theme_mode = mode
+            self.settings.sync()
+            self.assertEqual(self._reopen().theme_mode, mode)
+
+    def test_theme_mode_rejects_unknown_value(self) -> None:
+        self.settings.theme_mode = "neon"
+        self.assertEqual(self.settings.theme_mode, THEME_SYSTEM)
 
 
 if __name__ == "__main__":

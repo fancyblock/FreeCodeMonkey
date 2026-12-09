@@ -10,7 +10,7 @@ from PyQt6.QtGui import QColor, QTextCharFormat, QTextCursor, QTextOption
 from PyQt6.QtWidgets import QTextBrowser, QTextEdit, QWidget
 
 from app.agent.changes import DELETED, MODIFIED, NEW, as_change
-from app.ui.theme import palette
+from app.ui.theme import palette, theme_signals
 
 # HTML 片段里只能用字体栈字符串，QFont 下发不到富文本片段
 _MONO_STACK = "Consolas,'Cascadia Mono','Courier New',monospace"
@@ -69,6 +69,22 @@ class ChatView(QTextBrowser):
         self._entries: list[tuple] = []
         # 重放期间逐条滚到底很慢，先关掉，结束时统一滚一次
         self._suppress_scroll = False
+        # 消息 HTML 在写入时就带上了颜色；主题换了要按新令牌重放一遍
+        theme_signals().changed.connect(self._on_theme_changed)
+
+    def _on_theme_changed(self) -> None:
+        """换肤后重放历史记录，并尽量保持用户当前的滚动位置。"""
+        if not self._entries:
+            return
+        entries = list(self._entries)
+        bar = self.verticalScrollBar()
+        position = bar.value()
+        was_at_bottom = position >= bar.maximum() - 2
+        self.replay(entries)
+        if was_at_bottom:
+            self._scroll_to_bottom()
+        else:
+            bar.setValue(min(position, bar.maximum()))
 
     # ---- 消息 ----
     def append_message(self, role: str, content: str) -> str:

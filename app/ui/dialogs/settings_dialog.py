@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from PyQt6.QtCore import QPoint, Qt, pyqtSlot
 from PyQt6.QtWidgets import (
+    QApplication,
     QComboBox,
     QDialog,
     QFormLayout,
@@ -25,6 +26,7 @@ from PyQt6.QtWidgets import (
 )
 
 from app.config import Settings
+from app.constants import THEME_DARK, THEME_LIGHT, THEME_MODES, THEME_SYSTEM
 from app.core import (
     ConnectionError,
     ProviderConfig,
@@ -37,7 +39,7 @@ from app.mcp import McpClientManager
 from app.skills import SkillRegistry
 from app.ui.dialogs.mcp_page import McpPage
 from app.ui.dialogs.skills_page import SkillsPage, registry_for
-from app.ui.theme import set_state
+from app.ui.theme import apply_theme_mode, set_state
 from app.workers import run_in_thread
 
 
@@ -59,6 +61,7 @@ class SettingsDialog(QDialog):
         self._settings = settings
         self._registry = registry or registry_for(settings)
         self._initial_page = initial_page
+        self._initial_theme_mode = settings.theme_mode
         self._field_edits: dict[str, QLineEdit] = {}
         self._fetch_button: QPushButton | None = None
         # 表单重建的代数：异步回调回来时若代数已变，说明用户换了配置，结果丢弃
@@ -81,6 +84,7 @@ class SettingsDialog(QDialog):
         self._tabs.addTab(self._mcp_page, "MCP Server")
         self._skills_page = SkillsPage(self._settings, self._registry, self)
         self._tabs.addTab(self._skills_page, "Skills")
+        self._tabs.addTab(self._build_appearance_page(), "外观")
         # 顶栏的 MCP 下拉可以直接落到 MCP 页，省得自己再点一次页签
         index = {"provider": 0, "mcp": 1, "skills": 2}.get(self._initial_page)
         if index:
@@ -92,6 +96,33 @@ class SettingsDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(self._tabs)
         layout.addWidget(self._done_button, alignment=Qt.AlignmentFlag.AlignRight)
+
+    def _build_appearance_page(self) -> QWidget:
+        """外观页：选主题模式，切换即预览，完成才落盘。"""
+        labels = {
+            THEME_LIGHT: "亮色",
+            THEME_DARK: "暗色",
+            THEME_SYSTEM: "跟随系统",
+        }
+        self._theme_combo = QComboBox()
+        for mode in THEME_MODES:
+            self._theme_combo.addItem(labels[mode], mode)
+        index = self._theme_combo.findData(self._settings.theme_mode)
+        self._theme_combo.setCurrentIndex(max(0, index))
+
+        hint = QLabel(
+            "切换后立即生效。「跟随系统」会在系统切换深色 / 浅色模式时自动换肤。"
+        )
+        hint.setWordWrap(True)
+        form = QFormLayout()
+        form.addRow("主题", self._theme_combo)
+
+        page = QWidget()
+        outer = QVBoxLayout(page)
+        outer.addLayout(form)
+        outer.addWidget(hint)
+        outer.addStretch(1)
+        return page
 
     def _build_provider_page(self) -> QWidget:
         # 左侧：已保存列表
@@ -142,6 +173,14 @@ class SettingsDialog(QDialog):
         self._delete_button.clicked.connect(self._on_delete)
         self._type_combo.currentIndexChanged.connect(self._on_type_changed)
         self._test_button.clicked.connect(self._on_test)
+        self._theme_combo.currentIndexChanged.connect(self._on_theme_mode_changed)
+
+    @pyqtSlot()
+    def _on_theme_mode_changed(self) -> None:
+        """切换时即时预览；是否保存由「完成」决定，「取消」会还原。"""
+        app = QApplication.instance()
+        if app is not None:
+            apply_theme_mode(app, self._theme_combo.currentData())
 
     # ---- 列表与表单 ----
     def _load_list(self) -> None:
@@ -375,7 +414,7 @@ class SettingsDialog(QDialog):
         self._skills_page.reload()
 
     def accept(self) -> None:
-        """保存三个页签的内容；任一侧校验失败就留在对话框里。"""
+        """保存各页签的内容；任一侧校验失败就留在对话框里。"""
         error = self._mcp_page.commit()
         if error:
             self._tabs.setCurrentWidget(self._mcp_page)
@@ -402,4 +441,14 @@ class SettingsDialog(QDialog):
                     set_state(self._test_result, "danger")
                     return
                 self._manager.add(config)
+        self._settings.theme_mode = self._theme_combo.currentData()
+        self._settings.sync()
         super().accept()
+
+    def reject(self) -> None:
+        """取消时把预览过的主题还原，避免留下未提交的状态。"""
+        if self._theme_combo.currentData() != self._initial_theme_mode:
+            app = QApplication.instance()
+            if app is not None:
+                apply_theme_mode(app, self._initial_theme_mode)
+        super().reject()

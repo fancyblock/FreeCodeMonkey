@@ -69,9 +69,9 @@ class SkillsSettingsTest(unittest.TestCase):
             registry=self.registry,
         )
 
-    def test_dialog_has_three_tabs(self) -> None:
+    def test_dialog_has_four_tabs(self) -> None:
         dialog = self._dialog()
-        self.assertEqual(dialog._tabs.count(), 3)
+        self.assertEqual(dialog._tabs.count(), 4)
         self.assertEqual(dialog._tabs.tabText(2), "Skills")
         dialog.close()
 

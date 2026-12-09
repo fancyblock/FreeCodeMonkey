@@ -20,11 +20,11 @@ runtime.prepare_gui_run()
 from PyQt6.QtWidgets import QApplication  # noqa: E402  必须在 runtime 之后
 
 from app.config import Settings  # noqa: E402
-from app.constants import APP_NAME, APP_ORG, APP_VERSION  # noqa: E402
+from app.constants import APP_NAME, APP_ORG, APP_VERSION, THEME_SYSTEM  # noqa: E402
 from app.core import ProviderManager  # noqa: E402
 from app.ui import MainWindow  # noqa: E402
 from app.ui.branding import app_icon  # noqa: E402
-from app.ui.theme import apply_theme  # noqa: E402
+from app.ui.theme import apply_theme_mode  # noqa: E402
 
 
 def main() -> int:
@@ -34,11 +34,18 @@ def main() -> int:
     QApplication.setApplicationVersion(APP_VERSION)
 
     app = QApplication(sys.argv)
-    # 风格、字体与全局样式表都在这里一次性装好
-    apply_theme(app)
+    settings = Settings()
+    # 风格、字体与全局样式表都按持久化的主题模式装好
+    apply_theme_mode(app, settings.theme_mode)
+
+    # 跟随系统模式：系统深浅色切换时 Qt 会发信号，重刷整份样式表
+    def _on_system_scheme_changed() -> None:
+        if settings.theme_mode == THEME_SYSTEM:
+            apply_theme_mode(app, settings.theme_mode)
+
+    app.styleHints().colorSchemeChanged.connect(_on_system_scheme_changed)
     # 图标设在应用级：窗口、对话框、任务栏都会跟着用
     app.setWindowIcon(app_icon())
-    settings = Settings()
     manager = ProviderManager(settings)
     window = MainWindow(settings, manager)
     window.show()

@@ -10,7 +10,7 @@ import json
 
 from PyQt6.QtCore import QByteArray, QSettings
 
-from app.constants import APP_NAME, APP_ORG
+from app.constants import APP_NAME, APP_ORG, THEME_MODES, THEME_SYSTEM
 
 
 class Settings:
@@ -107,6 +107,19 @@ class Settings:
         self._q.setValue(
             "agent/workspace_history_json",
             json.dumps(list(value), ensure_ascii=False),
+        )
+
+    # ---- 外观 ----
+    @property
+    def theme_mode(self) -> str:
+        """主题模式：light / dark / system；非法值回落到跟随系统。"""
+        value = self._q.value("ui/theme_mode", THEME_SYSTEM, str)
+        return value if value in THEME_MODES else THEME_SYSTEM
+
+    @theme_mode.setter
+    def theme_mode(self, value: str) -> None:
+        self._q.setValue(
+            "ui/theme_mode", value if value in THEME_MODES else THEME_SYSTEM
         )
 
     # ---- 窗口状态 ----

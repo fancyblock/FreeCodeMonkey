@@ -14,8 +14,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from string import Template
 
+from PyQt6.QtCore import QObject, Qt, pyqtSignal
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import QApplication, QWidget
+
+from app.constants import THEME_DARK, THEME_LIGHT, THEME_MODES, THEME_SYSTEM
 
 # 上下文占用告警阈值（百分比），README 里也按这两个数描述
 CONTEXT_WARN_PERCENT = 60
@@ -64,6 +67,39 @@ LIGHT = Palette(
     highlight="#fff4cc",
     on_accent="#ffffff",
 )
+
+DARK = Palette(
+    name="dark",
+    bg="#1e2023",
+    surface="#272a2f",
+    surface_alt="#31353b",
+    border="#3a3f46",
+    border_strong="#4b515a",
+    text="#e6e8ec",
+    text_muted="#a5adb8",
+    text_faint="#7c8490",
+    accent="#6a9cff",
+    accent_soft="#2f3d5c",
+    accent_hover="#8ab4ff",
+    success="#57c98a",
+    warning="#e0a34a",
+    danger="#f07167",
+    highlight="#5c4a1c",
+    on_accent="#12151a",
+)
+
+# 主题变化广播：聊天视图等持有「生成时着色」内容的地方连这个信号重绘
+class _ThemeSignals(QObject):
+    changed = pyqtSignal()
+
+
+_theme_signals = _ThemeSignals()
+
+
+def theme_signals() -> _ThemeSignals:
+    """主题变化广播器（供需要重绘的控件连接）。"""
+    return _theme_signals
+
 
 _UI_FAMILIES = (
     "Microsoft YaHei UI",
@@ -334,3 +370,28 @@ def apply_theme(app: QApplication, value: Palette | None = None) -> None:
     app.setStyle("Fusion")
     app.setFont(ui_font(10))
     app.setStyleSheet(build_qss(current))
+
+
+def system_is_dark() -> bool:
+    """Qt 报告的系统配色是否为深色；无 QApplication 时按亮色处理。"""
+    app = QApplication.instance()
+    if app is None:
+        return False
+    return app.styleHints().colorScheme() == Qt.ColorScheme.Dark
+
+
+def palette_for_mode(mode: str) -> Palette:
+    """把模式名解析为实际色板；未知值一律回落到亮色。"""
+    if mode == THEME_DARK:
+        return DARK
+    if mode == THEME_SYSTEM and system_is_dark():
+        return DARK
+    return LIGHT
+
+
+def apply_theme_mode(app: QApplication, mode: str) -> Palette:
+    """按模式应用主题并广播变化，返回实际生效的色板。"""
+    current = palette_for_mode(mode)
+    apply_theme(app, current)
+    _theme_signals.changed.emit()
+    return current

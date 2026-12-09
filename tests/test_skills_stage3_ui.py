@@ -119,7 +119,7 @@ class Stage3UiTest(unittest.TestCase):
     def test_grant_commit_persists_and_reloads(self) -> None:
         dialog = self._dialog()
         page = dialog._skills_page
-        self.assertEqual(dialog._tabs.count(), 3)
+        self.assertEqual(dialog._tabs.count(), 4)
         self.assertEqual(dialog._tabs.tabText(2), "Skills")
         self._select(page, "writer")
         page._grant_check.setChecked(True)

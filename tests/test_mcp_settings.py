@@ -18,6 +18,7 @@ from PyQt6.QtCore import QSettings
 from PyQt6.QtWidgets import QApplication
 
 from app.config import Settings
+from app.constants import THEME_DARK, THEME_LIGHT
 from app.core import ProviderManager
 from app.mcp import (
     TRANSPORT_HTTP,
@@ -28,6 +29,7 @@ from app.mcp import (
 )
 from app.ui.dialogs.mcp_page import probe_server
 from app.ui.dialogs.settings_dialog import SettingsDialog
+from app.ui.theme import LIGHT, apply_theme, palette
 
 SERVER = Path(__file__).resolve().parent / "fixtures" / "echo_mcp_server.py"
 
@@ -52,13 +54,39 @@ class McpSettingsTest(unittest.TestCase):
     def _dialog(self) -> SettingsDialog:
         return SettingsDialog(ProviderManager(self.settings), self.mcp, self.settings)
 
-    def test_has_three_tabs(self) -> None:
+    def test_has_four_tabs(self) -> None:
         dialog = self._dialog()
-        self.assertEqual(dialog._tabs.count(), 3)
+        self.assertEqual(dialog._tabs.count(), 4)
         self.assertEqual(dialog._tabs.tabText(0), "LLM Provider")
         self.assertEqual(dialog._tabs.tabText(1), "MCP Server")
         self.assertEqual(dialog._tabs.tabText(2), "Skills")
+        self.assertEqual(dialog._tabs.tabText(3), "外观")
         dialog.close()
+
+    def test_theme_preview_commit_and_cancel(self) -> None:
+        # 预览立即生效，「完成」落盘
+        dialog = self._dialog()
+        try:
+            self.assertEqual(self.settings.theme_mode, "system")
+            combo = dialog._theme_combo
+            combo.setCurrentIndex(combo.findData(THEME_DARK))
+            self.assertEqual(palette().name, "dark")
+            dialog.accept()
+            self.assertEqual(self.settings.theme_mode, THEME_DARK)
+        finally:
+            apply_theme(self.app, LIGHT)
+
+        # 「取消」还原预览，不改变已保存的模式
+        dialog2 = self._dialog()
+        try:
+            combo = dialog2._theme_combo
+            combo.setCurrentIndex(combo.findData(THEME_LIGHT))
+            self.assertEqual(palette().name, "light")
+            dialog2.reject()
+            self.assertEqual(self.settings.theme_mode, THEME_DARK)
+            self.assertEqual(palette().name, "dark")
+        finally:
+            apply_theme(self.app, LIGHT)
 
     def test_add_and_commit(self) -> None:
         dialog = self._dialog()
