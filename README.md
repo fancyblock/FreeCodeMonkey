@@ -111,7 +111,7 @@ app/
     ├── export.py                会话导出为 Markdown
     ├── widgets/                 对话视图（含步骤流）、文件树、会话列表、提示词列表、
     │                            输入区（确认卡 + Skills 多选菜单）、
-    │                            右侧 Skills 会话勾选栏（QScrollArea）
+    │                            顶栏 MCP 开关下拉、右侧 Skills 会话勾选栏（QScrollArea）
     └── dialogs/                 Provider / MCP / Skills 设置页、文件预览
 ```
 
@@ -180,6 +180,11 @@ Plan 模式不可见）。详见下节。
 Bearer token 的托管服务暂不支持。点「测试连接」会真的连一次、读一次工具清单；
 失败时错误会被展开成可读原因（`Not Found`、`ConnectError`），而不是 SDK 抛出的
 一句 `unhandled errors in a TaskGroup`。
+
+配好之后不必每次都进设置：顶栏「工作区」右边的 `MCP` 下拉会列出所有 server 与实时
+状态（`3 个工具` / `未连接` / `连接失败` / `已禁用`），勾选框直接开关单个 server，
+关掉的不连接、也不向模型提供工具；末项「配置 MCP Server…」直接跳到设置里的这一页。
+开关只改配置并触发一次重连，任务正在执行时会挂起，等这一轮结束后再按新配置重连。
 
 已连接 server 的工具以 `mcp__<server>__<tool>` 的形式交给模型：
 
@@ -413,7 +418,7 @@ MCP stdio server、skill 脚本会各自闪一个黑框）。退出码非 0 时 
 （冻结后 `__file__` 指向临时解包目录，所以日志没放在程序旁边）。
 
 1. 进入「编辑 → 设置」，点「添加」创建 Provider，选类型、填表单，可先「测试连接」再保存。
-2. 顶部「使用模型」切换配置；「工作区」下拉框切换用过的目录，选「选择目录…」指定 agent 可以操作的项目根目录。
+2. 顶部「使用模型」切换配置；「工作区」下拉框切换用过的目录，选「选择目录…」指定 agent 可以操作的项目根目录；最右边的 `MCP` 下拉随时查看连接状态并开关单个 server。
 3. 在下方描述任务，`Ctrl+Enter` 发送。先选 **Plan** 让它只读分析并给出修改计划，确认后再切到 **Build** 让它动手；agent 会先探索再动手，危险操作会在输入框上方等你确认。
 4. 想换个话题就点「新建会话」；左侧「会话」列表双击切回任意一轮，对话区和提示词会一起换。
    「编辑 → 清空对话」只清掉当前这一轮的内容，会话本身还留在列表里。
@@ -465,6 +470,7 @@ MCP stdio server、skill 脚本会各自闪一个黑框）。退出码非 0 时 
 .venv\Scripts\python.exe tests\test_mcp_tools.py     # MCP 工具适配：命名、审批属性、结果前缀
 .venv\Scripts\python.exe tests\test_mcp_settings.py  # 设置页：页签、字段切换、校验拦截与落盘
 .venv\Scripts\python.exe tests\test_mcp_window.py      # 设置变更后重连、窗口状态栏
+.venv\Scripts\python.exe tests\test_mcp_picker.py      # 顶栏 MCP 下拉：状态文字、开关落盘、设置入口
 .venv\Scripts\python.exe tests\test_mcp_end_to_end.py # 端到端：模型调用 MCP 工具
 .venv\Scripts\python.exe tests\test_skills.py         # Skills：frontmatter、双层发现、路径越界、清单与工具
 .venv\Scripts\python.exe tests\test_skills_runtime.py # 清单注入、pinned 豁免、假模型端到端、写保护

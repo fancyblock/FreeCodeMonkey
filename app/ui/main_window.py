@@ -80,6 +80,7 @@ from app.ui.sessions import (
 from app.ui.widgets import (
     ChatView,
     FileTree,
+    McpPicker,
     PromptInput,
     PromptList,
     SessionList,
@@ -152,6 +153,7 @@ class MainWindow(QMainWindow):
         self._skill_panel = SkillPanel()
         self._provider_combo = QComboBox()
         self._workspace_combo = QComboBox()
+        self._mcp_picker = McpPicker()
 
         self._build_ui()
         self._create_actions()
@@ -159,6 +161,7 @@ class MainWindow(QMainWindow):
         self._connect_signals()
         self._refresh_providers()
         self._sync_workspace_combo()
+        self._refresh_mcp_picker()
         self._file_tree.set_root(self._workspace_root)
         self._restore_state()
         self._restore_sessions()
@@ -184,7 +187,7 @@ class MainWindow(QMainWindow):
         self._workspace_combo.setToolTip(str(self._workspace_root))
         self._workspace_combo.activated.connect(self._on_workspace_activated)
 
-        # 模型与工作区合成一行，省下一条栏的垂直空间
+        # 模型与工作区合成一行，省下一条栏的垂直空间；末尾再挂一个 MCP 开关
         toolbar = QHBoxLayout()
         toolbar.setSpacing(6)
         toolbar.addWidget(QLabel("使用模型："))
@@ -192,6 +195,8 @@ class MainWindow(QMainWindow):
         toolbar.addSpacing(10)
         toolbar.addWidget(QLabel("工作区："))
         toolbar.addWidget(self._workspace_combo, 2)
+        toolbar.addSpacing(10)
+        toolbar.addWidget(self._mcp_picker)
 
         splitter = QSplitter(Qt.Orientation.Vertical)
         splitter.addWidget(self._chat_view)
@@ -252,7 +257,8 @@ class MainWindow(QMainWindow):
 
         self._settings_action = QAction("设置…", self)
         self._settings_action.setIcon(icon("settings", size=14))
-        self._settings_action.triggered.connect(self._open_settings)
+        # 不走 triggered 的 checked 参数：这里只想要一次无参调用
+        self._settings_action.triggered.connect(lambda: self._open_settings())
 
         self._clear_action = QAction("清空对话", self)
         self._clear_action.triggered.connect(self._clear_history)
@@ -298,6 +304,8 @@ class MainWindow(QMainWindow):
         self._file_tree.file_activated.connect(self._open_preview)
         self._skill_panel.excluded_changed.connect(self._on_panel_excluded_changed)
         self._provider_combo.currentIndexChanged.connect(self._on_provider_changed)
+        self._mcp_picker.server_toggled.connect(self._on_mcp_toggled)
+        self._mcp_picker.manage_requested.connect(self._open_mcp_settings)
 
     # ---- Provider ----
     def _refresh_providers(self) -> None:
@@ -1001,6 +1009,25 @@ class MainWindow(QMainWindow):
         super().closeEvent(event)
 
     # ---- MCP ----
+    def _refresh_mcp_picker(self, statuses: list | None = None) -> None:
+        """把配置与连接状态灌进顶栏下拉；不传 statuses 就取现有的。"""
+        configs = McpServerStore.loads(self._settings.mcp_servers_json)
+        self._mcp_picker.set_servers(
+            configs, statuses if statuses is not None else self._mcp.statuses
+        )
+
+    @pyqtSlot(str, bool)
+    def _on_mcp_toggled(self, server_id: str, enabled: bool) -> None:
+        """顶栏里开关某个 server：只改配置里的 enabled，再按需重连。"""
+        configs = McpServerStore.loads(self._settings.mcp_servers_json)
+        target = next((config for config in configs if config.id == server_id), None)
+        if target is None or target.enabled == enabled:
+            return
+        target.enabled = enabled
+        self._settings.mcp_servers_json = McpServerStore.dumps(configs)
+        self._settings.sync()
+        self._reload_mcp()
+
     def _start_mcp(self) -> None:
         """按配置在后台建立连接。connect_all 内部会先关掉旧连接。"""
         if self._mcp_handle is not None:
@@ -1011,6 +1038,8 @@ class MainWindow(QMainWindow):
         # 没配置且没有旧连接：不必为一次空连接起线程
         if not configs and not self._mcp.tools:
             return
+        if any(config.enabled for config in configs):
+            self.statusBar().showMessage("MCP：正在连接…")
         handle = run_in_thread(self._mcp.connect_all, configs)
         self._mcp_handle = handle
         handle.worker.result.connect(self._on_mcp_ready)
@@ -1019,6 +1048,7 @@ class MainWindow(QMainWindow):
 
     @pyqtSlot(object)
     def _on_mcp_ready(self, statuses: list) -> None:
+        self._refresh_mcp_picker(statuses)
         connected = [status for status in statuses if status.connected]
         if connected:
             self.statusBar().showMessage(
@@ -1035,6 +1065,7 @@ class MainWindow(QMainWindow):
 
     @pyqtSlot(str)
     def _on_mcp_failed(self, message: str) -> None:
+        self._refresh_mcp_picker()
         self.statusBar().showMessage(f"MCP 连接失败：{message}", 8000)
 
     @pyqtSlot()
@@ -1046,6 +1077,9 @@ class MainWindow(QMainWindow):
         if self._mcp_dirty:
             self._mcp_dirty = False
             self._start_mcp()
+            return
+        # 一轮连接收尾：把「未连接」换成真实结果
+        self._refresh_mcp_picker()
 
     def _reload_mcp(self) -> None:
         """设置里改过 server 配置：按新配置重建连接。
@@ -1419,10 +1453,15 @@ class MainWindow(QMainWindow):
         self._sync_session_list()
         self._save_store()
 
-    def _open_settings(self) -> None:
+    def _open_settings(self, initial_page: str = "") -> None:
         before = self._settings.mcp_servers_json
         dialog = SettingsDialog(
-            self._manager, self._mcp, self._settings, self, registry=self._skills
+            self._manager,
+            self._mcp,
+            self._settings,
+            self,
+            registry=self._skills,
+            initial_page=initial_page,
         )
         # 模态对话框有自己的事件循环，watcher 信号仍会投递：让设置页跟着目录
         # 变化刷新，同时保留用户尚未提交的勾选。
@@ -1440,9 +1479,16 @@ class MainWindow(QMainWindow):
             disabled=parse_disabled(self._settings.disabled_skills_json)
         )
         self._sync_skills()
+        # 先按现有状态刷新顶栏，再决定要不要重连：重连线程会清空状态表，
+        # 反过来的顺序等于在别的线程改状态时去读它
+        self._refresh_mcp_picker()
         # 配置动过就按新配置重连；没动就别白折腾一遍 server
         if self._settings.mcp_servers_json != before:
             self._reload_mcp()
+
+    def _open_mcp_settings(self) -> None:
+        """顶栏下拉里的「配置 MCP Server…」：直接落在设置的第二页。"""
+        self._open_settings("mcp")
 
     def _show_about(self) -> None:
         QMessageBox.about(

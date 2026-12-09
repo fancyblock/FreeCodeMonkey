@@ -51,12 +51,14 @@ class SettingsDialog(QDialog):
         settings: Settings,
         parent: QWidget | None = None,
         registry: SkillRegistry | None = None,
+        initial_page: str = "",
     ) -> None:
         super().__init__(parent)
         self._manager = manager
         self._mcp_manager = mcp_manager
         self._settings = settings
         self._registry = registry or registry_for(settings)
+        self._initial_page = initial_page
         self._field_edits: dict[str, QLineEdit] = {}
         self._fetch_button: QPushButton | None = None
         # 表单重建的代数：异步回调回来时若代数已变，说明用户换了配置，结果丢弃
@@ -79,6 +81,10 @@ class SettingsDialog(QDialog):
         self._tabs.addTab(self._mcp_page, "MCP Server")
         self._skills_page = SkillsPage(self._settings, self._registry, self)
         self._tabs.addTab(self._skills_page, "Skills")
+        # 顶栏的 MCP 下拉可以直接落到 MCP 页，省得自己再点一次页签
+        index = {"provider": 0, "mcp": 1, "skills": 2}.get(self._initial_page)
+        if index:
+            self._tabs.setCurrentIndex(index)
 
         self._done_button = QPushButton("完成")
         self._done_button.clicked.connect(self.accept)

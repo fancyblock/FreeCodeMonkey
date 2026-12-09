@@ -3,6 +3,7 @@
 from .approval_panel import ApprovalPanel
 from .chat_view import ChatView
 from .file_tree import FileTree
+from .mcp_picker import McpPicker
 from .prompt_input import PromptInput
 from .prompt_list import PromptList
 from .session_list import SessionList
@@ -13,6 +14,7 @@ __all__ = [
     "ApprovalPanel",
     "ChatView",
     "FileTree",
+    "McpPicker",
     "PromptInput",
     "PromptList",
     "SessionList",
