@@ -169,10 +169,11 @@ def _declared_effort_levels(model: BaseChatModel) -> tuple[str, ...]:
 
 
 def reasoning_effort_support(type_key: str, values: dict[str, str]) -> EffortSupport:
-    """判断当前 provider / 模型能不能选推理强度，供界面决定显示方式。
+    """判断当前 provider 是否开放推理强度选项，供界面决定显示方式。
 
-    不联网：只用模型构造时读到的静态能力表。任何探测失败都按「不可用」处理，
-    不能因为读不到能力表就挡住界面或让切换 provider 崩掉。
+    provider 类型声明支持时始终允许选择：优先使用模型静态能力表中的档位，
+    能力表缺失或模型构造失败时回退到界面支持的通用档位，避免把实际支持
+    该参数但未被静态能力表收录的模型误置灰。
     """
     spec = get_spec(type_key)
     if not spec.supports_effort:
@@ -180,9 +181,6 @@ def reasoning_effort_support(type_key: str, values: dict[str, str]) -> EffortSup
     try:
         model = spec.model_factory(values, "")
         levels = _declared_effort_levels(model)
-    except Exception:  # noqa: BLE001 - 配置不全 / 依赖内部结构变化都按不可用处理
-        return EffortSupport(mode="off", reason="无法读取该模型的能力信息，已固定为默认")
-    if not levels:
-        name = values.get("model", "").strip() or "当前模型"
-        return EffortSupport(mode="off", reason=f"「{name}」未声明推理强度参数，已固定为默认")
-    return EffortSupport(mode="on", levels=levels)
+    except Exception:  # noqa: BLE001 - 配置不全 / 依赖内部结构变化时使用通用档位
+        levels = ()
+    return EffortSupport(mode="on", levels=levels or EFFORT_LEVELS)

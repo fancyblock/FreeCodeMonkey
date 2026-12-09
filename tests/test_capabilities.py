@@ -1,6 +1,6 @@
-"""推理强度能力判定：只按模型自带的能力表决定能不能选。
+"""推理强度能力判定：按 provider 类型开放，模型能力表只用于收窄档位。
 
-不联网，也不依赖 Qt：判定结果纯由 provider 类型 + 模型名得出。
+不联网，也不依赖 Qt：能力表缺失时使用界面支持的通用档位。
 运行：.venv\\Scripts\\python.exe tests\\test_capabilities.py
 """
 
@@ -30,21 +30,30 @@ class EffortSupportTest(unittest.TestCase):
         self.assertEqual(support.mode, "hidden")
         self.assertTrue(support.reason)
 
-    def test_third_party_endpoint_is_not_assumed(self) -> None:
-        """兼容端点背后的模型不在能力表里时，不硬传参数。"""
+    def test_third_party_endpoint_uses_common_levels(self) -> None:
+        """兼容端点背后的模型不在能力表里时，仍开放通用档位。"""
         support = reasoning_effort_support("openai_compatible", openai_values("deepseek-chat"))
-        self.assertEqual(support.mode, "off")
-        self.assertIn("deepseek-chat", support.reason)
+        self.assertEqual(support.mode, "on")
+        self.assertEqual(support.levels, ("low", "medium", "high"))
 
     def test_official_openai_reasoning_model_is_supported(self) -> None:
         support = reasoning_effort_support("openai_compatible", openai_values("gpt-5"))
         self.assertEqual(support.mode, "on")
         self.assertIn("high", support.levels)
 
-    def test_old_claude_models_are_rejected(self) -> None:
-        """老一代 Claude 不支持 output_config.effort，不能让用户白选。"""
+    def test_deepseek_models_keep_the_option_enabled(self) -> None:
+        """DeepSeek 是否被静态能力表收录，都不应把下拉框置灰。"""
+        for model in ("deepseek-chat", "deepseek-reasoner", "deepseek-flash", "deepseek-v4-pro"):
+            with self.subTest(model=model):
+                support = reasoning_effort_support("openai_compatible", openai_values(model))
+                self.assertEqual(support.mode, "on")
+                self.assertIn("high", support.levels)
+
+    def test_old_claude_models_use_common_levels(self) -> None:
+        """Anthropic provider 开放推理强度，能力表缺失时使用通用档位。"""
         support = reasoning_effort_support("anthropic", anthropic_values("claude-sonnet-4-5"))
-        self.assertEqual(support.mode, "off")
+        self.assertEqual(support.mode, "on")
+        self.assertEqual(support.levels, ("low", "medium", "high"))
 
     def test_new_claude_models_expose_levels(self) -> None:
         support = reasoning_effort_support("anthropic", anthropic_values("claude-sonnet-5"))
@@ -53,9 +62,10 @@ class EffortSupportTest(unittest.TestCase):
         self.assertEqual(support.levels, ("low", "medium", "high"))
 
     def test_broken_config_does_not_raise(self) -> None:
-        """缺必填项时只降级成「不可用」，不能挡住 provider 切换。"""
+        """缺必填项时回退到通用档位，不能挡住 provider 切换。"""
         support = reasoning_effort_support("openai_compatible", {"name": "t"})
-        self.assertEqual(support.mode, "off")
+        self.assertEqual(support.mode, "on")
+        self.assertEqual(support.levels, ("low", "medium", "high"))
 
 
 if __name__ == "__main__":

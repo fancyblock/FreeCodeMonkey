@@ -108,7 +108,7 @@ class UiSmokeTest(unittest.TestCase):
         return window
 
     def test_effort_option_follows_provider_capability(self) -> None:
-        """能选的模型给四档；不支持的置灰；Ollama 整行隐藏。"""
+        """支持的 provider 给四档；能力表缺失不置灰；Ollama 整行隐藏。"""
         with tempfile.TemporaryDirectory() as tmp:
             window = self._window_with_providers(tmp)
             prompt = window._prompt_input
@@ -129,14 +129,16 @@ class UiSmokeTest(unittest.TestCase):
             combo.setCurrentIndex(combo.findData("high"))
             self.assertEqual(prompt.effort(), "high")
 
-            # 老 Claude：选项还在，但置灰并说明原因，不会再传出去
+            # 老 Claude：静态能力表未收录也保持可选，默认不额外传参数
             picker = window._provider_combo
             picker.setCurrentIndex(picker.findData("old-claude"))
-            self.assertFalse(prompt.effort_supported())
+            self.assertTrue(prompt.effort_supported())
             self.assertTrue(combo.isVisibleTo(prompt))
-            self.assertFalse(combo.isEnabledTo(prompt))
+            self.assertTrue(combo.isEnabledTo(prompt))
+            self.assertEqual(prompt.effort(), "high")
+            self.assertEqual(combo.count(), 4)
+            combo.setCurrentIndex(combo.findData(""))
             self.assertEqual(prompt.effort(), "")
-            self.assertIn("claude-sonnet-4-5", combo.toolTip())
 
             # Ollama：整个选项连标题一起收起来
             picker.setCurrentIndex(picker.findData("local"))
@@ -152,16 +154,17 @@ class UiSmokeTest(unittest.TestCase):
             self.assertTrue(combo.isEnabledTo(prompt))
             window.close()
 
-    def test_running_keeps_unsupported_effort_disabled(self) -> None:
-        """任务结束后不能把本应置灰的推理强度重新点亮。"""
+    def test_running_temporarily_disables_effort(self) -> None:
+        """任务执行中禁用推理强度，结束后恢复可选。"""
         with tempfile.TemporaryDirectory() as tmp:
             window = self._window_with_providers(tmp)
             picker = window._provider_combo
             picker.setCurrentIndex(picker.findData("old-claude"))
             combo = window._prompt_input._effort_combo
             window._prompt_input.set_running(True)
-            window._prompt_input.set_running(False)
             self.assertFalse(combo.isEnabledTo(window._prompt_input))
+            window._prompt_input.set_running(False)
+            self.assertTrue(combo.isEnabledTo(window._prompt_input))
             window.close()
 
     def test_reasoning_effort_reaches_model(self) -> None:
