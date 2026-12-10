@@ -244,12 +244,14 @@ class RegistryAvailabilityTest(_SkillFixture, unittest.TestCase):
 
 
 class MainWindowSessionSkillsTest(_SkillFixture, unittest.TestCase):
-    def test_third_column_and_toggle_action(self) -> None:
+    def test_four_columns_and_toggle_action(self) -> None:
         window = self._window()
         try:
-            self.assertEqual(window._body_splitter.count(), 3)
+            # 左列 / 对话+输入 / 任务队列 / Skills：任务队列排在 Skills 左边
+            self.assertEqual(window._body_splitter.count(), 4)
             self.assertIs(window._body_splitter.widget(0), window._left_splitter)
-            self.assertIs(window._body_splitter.widget(2), window._skill_panel)
+            self.assertIs(window._body_splitter.widget(2), window._task_queue)
+            self.assertIs(window._body_splitter.widget(3), window._skill_panel)
             self.assertEqual(len(window._skill_panel._checks), 3)
 
             action = window._skills_panel_action

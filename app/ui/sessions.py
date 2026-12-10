@@ -32,6 +32,12 @@ DEFAULT_TITLE = "新会话"
 STORE_FILE_NAME = "sessions.json"
 _TITLE_CHARS = 24
 
+# 队列任务里三个参数的合法取值；读到别的一律回落到默认档，坏数据不该让
+# 一条待执行任务带着「完全访问」跑起来
+QUEUE_MODES = frozenset({"plan", "build"})
+QUEUE_EFFORTS = frozenset({"", "low", "medium", "high"})
+QUEUE_PERMISSIONS = frozenset({"default", "full"})
+
 # 保存结果：写进了工作区、退回了应用数据目录、还是两边都写不进去
 SAVED_PRIMARY = "primary"
 SAVED_FALLBACK = "fallback"
@@ -94,6 +100,91 @@ def _count(value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return 0
     return max(0, int(value))
+
+
+def _choice(value: object, allowed: frozenset[str], fallback: str) -> str:
+    """只接受白名单里的取值；其余（含缺字段、类型不对）一律回落到默认档。"""
+    return value if isinstance(value, str) and value in allowed else fallback
+
+
+@dataclass
+class QueuedTask:
+    """一条等待自动发送到会话里的任务。
+
+    模式、推理强度与权限档位都是「添加那一刻」的快照，不跟着输入框的
+    后续改动走：否则用户把档位切到完全访问之后，队列里早就加好的任务会
+    跟着跳过全部确认卡，这属于无声地放大风险。
+    """
+
+    id: str = ""
+    text: str = ""
+    mode: str = "build"
+    effort: str = ""
+    permission: str = "default"
+    created_at: float = 0.0
+
+    @classmethod
+    def create(
+        cls,
+        text: str,
+        *,
+        mode: str = "build",
+        effort: str = "",
+        permission: str = "default",
+        now: float | None = None,
+    ) -> "QueuedTask":
+        return cls(
+            id=uuid.uuid4().hex,
+            text=text.strip(),
+            mode=_choice(mode, QUEUE_MODES, "build"),
+            effort=_choice(effort, QUEUE_EFFORTS, ""),
+            permission=_choice(permission, QUEUE_PERMISSIONS, "default"),
+            created_at=time.time() if now is None else now,
+        )
+
+    @property
+    def preview(self) -> str:
+        """列表里那一行：折叠空白后截断，完整内容放 tooltip。"""
+        return make_title(self.text)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "text": self.text,
+            "mode": self.mode,
+            "effort": self.effort,
+            "permission": self.permission,
+            "created_at": self.created_at,
+        }
+
+    @classmethod
+    def from_dict(cls, data: object) -> "QueuedTask | None":
+        """一条坏任务只丢它自己，不连累同一会话里的其它任务。"""
+        if not isinstance(data, dict):
+            return None
+        text = data.get("text")
+        if not isinstance(text, str) or not text.strip():
+            return None
+        task_id = data.get("id")
+        return cls(
+            id=task_id if isinstance(task_id, str) and task_id else uuid.uuid4().hex,
+            text=text,
+            mode=_choice(data.get("mode"), QUEUE_MODES, "build"),
+            effort=_choice(data.get("effort"), QUEUE_EFFORTS, ""),
+            permission=_choice(data.get("permission"), QUEUE_PERMISSIONS, "default"),
+            created_at=float(data.get("created_at") or 0.0),
+        )
+
+
+def _queued_tasks(value: object) -> list[QueuedTask]:
+    if not isinstance(value, list):
+        return []
+    tasks: list[QueuedTask] = []
+    for item in value:
+        task = QueuedTask.from_dict(item)
+        if task is not None:
+            tasks.append(task)
+    return tasks
 
 
 def same_workspace(workspace: str, root: str | Path) -> bool:
@@ -221,6 +312,11 @@ class Session:
     tokens_out: int = 0
     last_tokens_in: int = 0
     last_tokens_out: int = 0
+    # 待发送任务队列与「自动推进」开关：两者都跟着会话走，切会话就各归各的。
+    # 任务列表落盘；开关不落盘——打开软件就让队列自己跑起来太容易失控，
+    # 与「完全访问不跨启动继承」同一条原则，重开应用一律回到未启用。
+    queue: list[QueuedTask] = field(default_factory=list)
+    queue_enabled: bool = False
 
     @classmethod
     def create(cls, now: float | None = None, workspace: str = "") -> "Session":
@@ -264,6 +360,7 @@ class Session:
             "tokens_out": self.tokens_out,
             "last_tokens_in": self.last_tokens_in,
             "last_tokens_out": self.last_tokens_out,
+            "queue": [task.to_dict() for task in self.queue],
         }
 
     @classmethod
@@ -290,6 +387,9 @@ class Session:
             tokens_out=_count(data.get("tokens_out")),
             last_tokens_in=_count(data.get("last_tokens_in")),
             last_tokens_out=_count(data.get("last_tokens_out")),
+            # 老会话文件里没有队列：缺省就是空队列 + 未启用。
+            # 「启用」不读盘：见 Session.queue_enabled 的说明。
+            queue=_queued_tasks(data.get("queue")),
         )
 
 
@@ -301,7 +401,8 @@ class SessionStore:
     """
 
     # 3：会话改为按工作区存放，文件里的会话天然属于这个目录
-    VERSION = 3
+    # 4：每个会话多出待发送任务队列（queue / queue_enabled），旧文件缺字段即空
+    VERSION = 4
 
     def __init__(
         self,

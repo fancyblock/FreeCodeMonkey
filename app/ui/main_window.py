@@ -31,6 +31,7 @@ from app.agent import (
     AgentRuntime,
     ApprovalDecision,
     ApprovalRequest,
+    AutoApprove,
     Workspace,
 )
 from app.agent import events as E
@@ -71,6 +72,7 @@ from app.ui.sessions import (
     DEFAULT_TITLE,
     SAVED_FALLBACK,
     SAVE_FAILED,
+    QueuedTask,
     Session,
     SessionStore,
     make_title,
@@ -85,7 +87,9 @@ from app.ui.widgets import (
     PromptList,
     SessionList,
     SkillPanel,
+    TaskQueuePanel,
 )
+from app.ui.widgets.prompt_input import effort_text
 from app.workers import release_handle, run_in_thread
 
 # 会改动工作区文件系统的工具；新增写类工具时要在这里登记
@@ -146,11 +150,13 @@ class MainWindow(QMainWindow):
         )
 
         self._chat_view = ChatView()
+        # 权限档位不持久化：每次启动都从「默认权限」开始，避免完全访问被无声继承
         self._prompt_input = PromptInput()
         self._prompt_list = PromptList()
         self._session_list = SessionList()
         self._file_tree = FileTree()
         self._skill_panel = SkillPanel()
+        self._task_queue = TaskQueuePanel()
         self._provider_combo = QComboBox()
         self._workspace_combo = QComboBox()
         self._mcp_picker = McpPicker()
@@ -173,8 +179,8 @@ class MainWindow(QMainWindow):
     # ---- 构建 ----
     def _build_ui(self) -> None:
         self.setWindowTitle(f"{APP_NAME}  v{APP_VERSION}")
-        # 右侧多了 Skills 栏，初始宽度留出对话区的空间
-        self.resize(1240, 760)
+        # 右侧有 Skills 与任务队列两栏，初始宽度要给对话区留出足够的空间
+        self.resize(1320, 780)
 
         # 下拉框列出用过的目录和固定的「选择目录…」；长路径靠悬停看全
         self._workspace_combo.setSizeAdjustPolicy(
@@ -222,18 +228,23 @@ class MainWindow(QMainWindow):
         left.setSizes([250, 220, 160])
         left.setHandleWidth(6)
 
-        # 三栏：左列（文件/会话/提示词） / 对话+输入 / 右侧 Skills 勾选栏。
-        # 右栏可以拖到 0 隐藏，也可以用「编辑 → Skills 面板」切换显隐。
+        # 四栏：左列（文件/会话/提示词） / 对话+输入 / 任务队列 / Skills 勾选栏。
+        # 任务队列排在对话区右边：它跟着会话走，看任务时视线贴着对话内容最顺。
+        # 后两栏都可以拖到 0 隐藏，也可以用「编辑」菜单里的两项切换显隐。
         body = QSplitter(Qt.Orientation.Horizontal)
         body.addWidget(left)
         body.addWidget(splitter)
+        body.addWidget(self._task_queue)
         body.addWidget(self._skill_panel)
         body.setStretchFactor(0, 0)
         body.setStretchFactor(1, 1)
         body.setStretchFactor(2, 0)
+        body.setStretchFactor(3, 0)
         body.setCollapsible(0, False)
+        body.setCollapsible(1, False)
         body.setCollapsible(2, True)
-        body.setSizes([250, 720, 230])
+        body.setCollapsible(3, True)
+        body.setSizes([240, 520, 240, 220])
         body.setHandleWidth(6)
         self._body_splitter = body
         self._left_splitter = left
@@ -272,6 +283,12 @@ class MainWindow(QMainWindow):
         self._skills_panel_action.setToolTip("显示或隐藏右侧的 Skills 会话勾选栏")
         self._skills_panel_action.triggered.connect(self._on_toggle_skills_panel)
 
+        self._task_queue_action = QAction("任务队列面板", self)
+        self._task_queue_action.setCheckable(True)
+        self._task_queue_action.setChecked(True)
+        self._task_queue_action.setToolTip("显示或隐藏对话区右侧的任务队列栏")
+        self._task_queue_action.triggered.connect(self._on_toggle_task_queue_panel)
+
         self._quit_action = QAction("退出", self)
         self._quit_action.triggered.connect(self.close)
 
@@ -284,6 +301,7 @@ class MainWindow(QMainWindow):
         edit_menu = self.menuBar().addMenu("编辑")
         edit_menu.addAction(self._clear_action)
         edit_menu.addAction(self._settings_action)
+        edit_menu.addAction(self._task_queue_action)
         edit_menu.addAction(self._skills_panel_action)
 
         help_menu = self.menuBar().addMenu("帮助")
@@ -295,6 +313,7 @@ class MainWindow(QMainWindow):
         self._prompt_input.new_session_requested.connect(self._on_new_session)
         self._prompt_input.approval_resolved.connect(self._on_approval_resolved)
         self._prompt_input.approval_size_changed.connect(self._fit_input_pane)
+        self._prompt_input.permission_changed.connect(self._on_permission_changed)
         self._prompt_list.prompt_activated.connect(self._jump_to_prompt)
         self._session_list.session_activated.connect(self._on_session_activated)
         self._session_list.session_delete_requested.connect(self._on_delete_session)
@@ -303,6 +322,10 @@ class MainWindow(QMainWindow):
         self._session_list.export_all_requested.connect(self._on_export_all)
         self._file_tree.file_activated.connect(self._open_preview)
         self._skill_panel.excluded_changed.connect(self._on_panel_excluded_changed)
+        self._task_queue.enabled_changed.connect(self._on_queue_enabled_changed)
+        self._task_queue.task_added.connect(self._on_queue_task_added)
+        self._task_queue.task_deleted.connect(self._on_queue_task_deleted)
+        self._task_queue.task_edited.connect(self._on_queue_task_edited)
         self._provider_combo.currentIndexChanged.connect(self._on_provider_changed)
         self._mcp_picker.server_toggled.connect(self._on_mcp_toggled)
         self._mcp_picker.manage_requested.connect(self._open_mcp_settings)
@@ -563,6 +586,11 @@ class MainWindow(QMainWindow):
         """「编辑 → Skills 面板」：隐藏时 splitter 会让对话区自动占满。"""
         self._skill_panel.setVisible(visible)
 
+    @pyqtSlot(bool)
+    def _on_toggle_task_queue_panel(self, visible: bool) -> None:
+        """「编辑 → 任务队列面板」：只影响显示，队列照旧按开关推进。"""
+        self._task_queue.setVisible(visible)
+
     @pyqtSlot()
     def _on_skills_changed(self) -> None:
         """目录变了就重扫；本轮工具表是提交时的快照，重扫只影响下一轮。"""
@@ -786,7 +814,11 @@ class MainWindow(QMainWindow):
             session_in=session.tokens_in,
             session_out=session.tokens_out,
         )
+        # 队列跟着会话走：切过来就铺开这一轮自己的任务与开关状态
+        self._sync_task_queue()
         self._session_list.select(session.id)
+        # 这个会话的队列本来就开着、又刚好空闲：立刻接着跑
+        self._pump_task_queue()
 
     def _save_active_session(self, touch: bool = True) -> None:
         """把界面上的现状写回当前会话并落盘。
@@ -908,6 +940,121 @@ class MainWindow(QMainWindow):
 
         self._save_store()
         self.statusBar().showMessage(f"已删除会话「{target.title}」")
+
+    # ---- 任务队列 ----
+    def _sync_task_queue(self) -> None:
+        """把当前会话的队列铺到右栏，并同步输入框的占用状态。
+
+        切会话、增删改、推进与暂停都走这一处：队列栏、输入框、会话数据
+        三者必须一次对齐，否则会出现「界面看着还能发」的假象。
+        """
+        session = self._active_session()
+        self._task_queue.set_tasks(session.queue, session.queue_enabled)
+        self._prompt_input.set_queue_locked(session.queue_enabled)
+
+    @pyqtSlot(bool)
+    def _on_queue_enabled_changed(self, enabled: bool) -> None:
+        """用户点了队列顶部的开关：写回本会话，启用时立刻发队首。"""
+        session = self._active_session()
+        session.queue_enabled = bool(enabled)
+        self._prompt_input.set_queue_locked(session.queue_enabled)
+        if not enabled:
+            self.statusBar().showMessage(
+                f"任务队列已暂停 · {len(session.queue)} 个任务保留，手动发送恢复"
+            )
+            return
+        self.statusBar().showMessage(f"任务队列已启用 · {len(session.queue)} 个待执行")
+        self._pump_task_queue()
+
+    @pyqtSlot(str)
+    def _on_queue_task_added(self, text: str) -> None:
+        """新增任务：参数按当前输入框的档位记成快照，之后不再跟随改动。"""
+        value = text.strip()
+        if not value:
+            return
+        session = self._active_session()
+        task = QueuedTask.create(
+            value,
+            mode=self._prompt_input.mode(),
+            effort=self._prompt_input.effort(),
+            permission=self._prompt_input.permission(),
+        )
+        session.queue.append(task)
+        self._sync_task_queue()
+        self._save_store()
+        self.statusBar().showMessage(
+            f"已加入队列（共 {len(session.queue)} 个）：{task.preview}", 5000
+        )
+
+    @pyqtSlot(str)
+    def _on_queue_task_deleted(self, task_id: str) -> None:
+        session = self._active_session()
+        remaining = [task for task in session.queue if task.id != task_id]
+        if len(remaining) == len(session.queue):
+            return
+        session.queue = remaining
+        self._sync_task_queue()
+        self._save_store()
+
+    @pyqtSlot(str, str)
+    def _on_queue_task_edited(self, task_id: str, text: str) -> None:
+        """改任务描述；模式/强度/权限的快照保持不变。"""
+        value = text.strip()
+        if not value:
+            return
+        session = self._active_session()
+        for task in session.queue:
+            if task.id == task_id:
+                task.text = value
+                self._sync_task_queue()
+                self._save_store()
+                return
+
+    def _pump_task_queue(self) -> None:
+        """空闲时取队首发送。
+
+        任务只有在真的启动之后才出队：起不来（没配 provider、工作区不可用）
+        时它留在队首，用户补齐条件后一启用就能接着跑，不会静默丢掉。
+        """
+        if self._active_handles:
+            return
+        session = self._active_session()
+        if not session.queue_enabled or not session.queue:
+            return
+        task = session.queue[0]
+        if not self._start_task(
+            task.text,
+            mode=task.mode,
+            effort=task.effort,
+            permission=task.permission,
+        ):
+            return
+        session.queue.pop(0)
+        self._sync_task_queue()
+        self._save_store()
+        self._chat_view.append_system(
+            f"任务队列：已自动发送队首任务，剩 {len(session.queue)} 个待执行"
+        )
+
+    def _pause_queue(self, reason: str) -> str:
+        """停止或出错后暂停队列；返回要显示的状态栏提示（没暂停就是空串）。
+
+        一次中断应当让整条队列停下来：用户点「停止」指望的是刹车，而不是
+        「跳过这一个继续跑下一个」，出错同理。剩余任务原样保留。
+
+        只改状态不写状态栏：调用方后面还有自己的收尾文案，谁最后写谁负责，
+        所以把提示交回去由调用方决定顺序。
+        """
+        session = self._active_session()
+        if not session.queue_enabled:
+            return ""
+        session.queue_enabled = False
+        self._task_queue.set_enabled_state(False)
+        self._prompt_input.set_queue_locked(False)
+        return (
+            f"任务队列已暂停（{reason}）· 剩 {len(session.queue)} 个待执行，"
+            "重新启用可继续"
+        )
 
     # ---- 导出 ----
     @pyqtSlot()
@@ -1095,17 +1242,43 @@ class MainWindow(QMainWindow):
     # ---- 提交任务 ----
     @pyqtSlot(str)
     def _on_submit(self, text: str) -> None:
+        """手动发送：参数取输入框当前档位。"""
         task = text.strip()
         if not task:
             return
+        if self._prompt_input.queue_locked():
+            # 输入框已经置灰，这里只是兜底：能触发发送的入口不止按钮一个
+            self._chat_view.append_system("任务队列已启用，手动发送暂不可用。")
+            return
+        started = self._start_task(
+            task,
+            mode=self._prompt_input.mode(),
+            effort=self._prompt_input.effort(),
+            permission=self._prompt_input.permission(),
+            effort_label=self._prompt_input.effort_label(),
+        )
+        # 只有手动发送才清输入框：队列推进不能把用户正在写的草稿一起删掉
+        if started:
+            self._prompt_input.clear()
 
+    def _start_task(
+        self,
+        task: str,
+        *,
+        mode: str,
+        effort: str,
+        permission: str,
+        effort_label: str = "",
+    ) -> bool:
+        """起一轮任务，返回是否真的启动。
+
+        手动发送与队列推进共用这一条路，区别只在参数来源：输入框的当前
+        档位，还是队列任务自己记下的快照。
+        """
         config = self._manager.active_config
         if config is None:
             self._chat_view.append_system("请先添加并选择一个 LLM Provider。")
-            return
-
-        mode = self._prompt_input.mode()
-        effort = self._prompt_input.effort()
+            return False
         # 用户显式勾选的 skill 正文直接进 system prompt：不进会话历史，
         # 也不占 use_skill 的单轮配额（同一批名字会传给工具表去重）。
         selected_names, auto_matched = self._resolve_selected_skills(task)
@@ -1144,17 +1317,17 @@ class MainWindow(QMainWindow):
             )
         except ValueError as exc:
             self._chat_view.append_system(f"工作区不可用：{exc}")
-            return
+            return False
 
         try:
             model = self._manager.build_model(config, effort=effort)
         except ValueError as exc:
             self._chat_view.append_system(f"配置错误：{exc}")
-            return
+            return False
 
         if self._active_handles:
             self._chat_view.append_system("上一个任务还在执行，请先停止或等待完成。")
-            return
+            return False
 
         mark = self._chat_view.append_message("user", task)
         self._prompt_list.add_prompt(task, mark)
@@ -1182,11 +1355,14 @@ class MainWindow(QMainWindow):
         self._prompt_input.set_token_usage(
             0, 0, session_in=session.tokens_in, session_out=session.tokens_out
         )
-        self._prompt_input.clear()
         self._prompt_input.set_running(True)
         # 本轮工具表已经绑定：禁用右侧勾选，避免界面看起来即时生效
         self._skill_panel.set_checks_enabled(False)
-        detail = mode if not effort else f"{mode} · 推理强度 {self._prompt_input.effort_label()}"
+        # 队列任务的强度标签读不到输入框（那时它可能是禁用的），用快照拼
+        weight = effort_label or (effort_text(effort) if effort else "")
+        detail = mode if not weight else f"{mode} · 推理强度 {weight}"
+        if permission == "full":
+            detail += " · 完全访问"
         self.statusBar().showMessage(f"正在调用 {config.name}（{detail}）…")
 
         bridge = AgentBridge(self)
@@ -1194,10 +1370,13 @@ class MainWindow(QMainWindow):
         # 审批请求从工作线程发出，队列投递回界面线程铺确认卡
         bridge.approval_requested.connect(self._on_approval_requested)
         bridge.approval_expired.connect(self._on_approval_expired)
+        # 完全访问直接换掉审批通道：runtime 的 _ask 根本不会被调用，
+        # 比在每处 requires_approval 上加分支更彻底，也不会漏掉将来新增的工具。
+        approval = AutoApprove() if permission == "full" else bridge
         runtime = AgentRuntime(
             model,
             workspace,
-            bridge,
+            approval,
             mode=mode,
             context_window=config.context_window,
             skill_catalog=self._skills.catalog_text(exclude=preloaded),
@@ -1221,8 +1400,25 @@ class MainWindow(QMainWindow):
         handle.thread.finished.connect(self._on_thread_finished)
         # 在会话列表里标出正在跑的是哪一轮
         self._session_list.set_running(self._active_session_id)
+        return True
 
     # ---- 审批 ----
+    @pyqtSlot(str)
+    def _on_permission_changed(self, mode: str) -> None:
+        """权限档位变化：只做界面反馈，不落盘。
+
+        完全访问跳过全部确认卡，属于高风险状态，不应该被下一次启动无声继承；
+        重启后一律回到「默认权限」，用户要开就再明确开一次。
+        """
+        if mode == "full":
+            self.statusBar().showMessage(
+                "已开启完全访问：任务执行中不再弹出确认框", 8000
+            )
+        else:
+            self.statusBar().showMessage(
+                "已恢复默认权限：危险操作会先弹窗确认", 8000
+            )
+
     @pyqtSlot(object)
     def _on_approval_requested(self, request: ApprovalRequest) -> None:
         """把待确认的调用摆到输入区，任务线程继续在后台等着。"""
@@ -1334,12 +1530,17 @@ class MainWindow(QMainWindow):
         attention.flash(self)
 
     def _on_run_failed(self, message: str, handle, runtime=None) -> None:
+        # 出错就停队列：后面的任务大概率踩同一个坑，连着跑只是连着失败
+        paused = self._pause_queue("上一个任务出错")
         self._chat_view.append_system(f"错误：{message}")
         self._refresh_tree_if_changed()
         self._append_changes(runtime)
         self._record_usage(runtime)
         self._save_active_session()
         self._finish_task("出错")
+        # 收尾文案会覆盖状态栏：暂停提示比「出错」更要紧，补回来
+        if paused:
+            self.statusBar().showMessage(paused, 10000)
         # 任务被错误打断，同样要招手：用户可能正等着它跑完
         attention.flash(self)
 
@@ -1379,6 +1580,8 @@ class MainWindow(QMainWindow):
     def _on_stop(self) -> None:
         if self._runtime is None:
             return
+        # 停止 = 整条队列也停下：用户点这一下指望的是刹车，不是跳过这一个继续跑
+        paused = self._pause_queue("你停止了当前任务")
         # 正卡在确认上的话，先按拒绝放行，否则线程要一直等到超时才动
         request_id = self._prompt_input.pending_request_id()
         if request_id and self._bridge is not None:
@@ -1388,14 +1591,17 @@ class MainWindow(QMainWindow):
             self._prompt_input.clear_approval(request_id)
             self._restore_input_pane()
         self._runtime.cancel()
-        self.statusBar().showMessage("已请求停止，当前步骤结束后生效…")
+        self.statusBar().showMessage(
+            f"{paused} · 当前步骤结束后停止" if paused else "已请求停止，当前步骤结束后生效…"
+        )
 
     def _finish_task(self, status: str) -> None:
         """只复位界面状态；句柄要等线程真正结束再由 _on_thread_finished 释放。"""
         self._prompt_input.clear_approval()
         self._restore_input_pane()
         self._prompt_input.set_running(False)
-        self._skill_panel.set_checks_enabled(True)
+        # 队列还要接着跑下一轮时，Skills 勾选保持禁用：本轮工具表已经绑定
+        self._skill_panel.set_checks_enabled(not self._active_session().queue_enabled)
         self._session_list.set_running(None)
         self.statusBar().showMessage(status)
 
@@ -1415,6 +1621,8 @@ class MainWindow(QMainWindow):
             if matched:
                 self._release_handle(handle)
                 break
+        # 这一轮真的收尾了：队列空闲，接着发队首（未启用就什么也不做）
+        self._pump_task_queue()
         # 任务期间改过 MCP 配置：现在没人用工具清单了，补上重连
         if self._mcp_dirty and not self._active_handles and self._mcp_handle is None:
             self._mcp_dirty = False
