@@ -1,4 +1,4 @@
-"""输入区：确认卡 + Agent 模式下拉 + 多行文本输入 + 发送 / 停止按钮。"""
+"""输入区：确认卡 + Agent 模式下拉 + 权限下拉 + 多行文本输入 + 发送 / 停止按钮。"""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
     QLabel,
+    QMessageBox,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
@@ -21,7 +22,7 @@ from app.core import EffortSupport
 from app.constants import DEFAULT_CONTEXT_WINDOW
 from app.skills import Skill
 from app.ui.icons import icon
-from app.ui.theme import context_level, palette, repolish
+from app.ui.theme import context_level, palette, repolish, set_state
 from app.ui.widgets.approval_panel import ApprovalPanel
 from app.ui.widgets.skill_picker import SkillPicker
 
@@ -30,6 +31,15 @@ _MODE_OPTIONS = (
     ("build", "Build", "可写：直接修改代码并执行命令，危险操作会弹窗确认"),
 )
 _DEFAULT_MODE = "build"
+
+# 权限档位：默认会在危险操作前停下来问一次；完全访问直接放行，任务不再被打断。
+# 与 mode 正交：Plan 模式本来就只读，档位对它没有实际影响。
+_PERMISSION_OPTIONS = (
+    ("default", "默认权限", "写文件、执行命令、skill 脚本等危险操作先弹确认卡"),
+    ("full", "完全访问", "跳过全部确认卡，工具调用直接执行"),
+)
+_DEFAULT_PERMISSION = "default"
+_PERMISSION_HINT = "控制任务执行时是否停下来征求你的同意"
 
 # 推理强度：空串表示不传参数，交给 provider 自己的默认值。
 # 具体能选哪几档由当前模型的能力表决定，见 set_effort_support。
@@ -64,6 +74,7 @@ class PromptInput(QWidget):
     submitted = pyqtSignal(str)
     stop_requested = pyqtSignal()
     mode_changed = pyqtSignal(str)
+    permission_changed = pyqtSignal(str)
     effort_changed = pyqtSignal(str)
     new_session_requested = pyqtSignal()
     approval_resolved = pyqtSignal(str, object)  # request_id, ApprovalDecision
@@ -74,6 +85,7 @@ class PromptInput(QWidget):
         self._approval = ApprovalPanel()
         self._edit = _PromptEdit()
         self._mode_combo = QComboBox()
+        self._permission_combo = QComboBox()
         self._skill_picker = SkillPicker()
         self._effort_label = QLabel("推理强度：")
         self._effort_combo = QComboBox()
@@ -81,6 +93,8 @@ class PromptInput(QWidget):
         self._token_label = QLabel()
         self._used_tokens = 0
         self._window_tokens = DEFAULT_CONTEXT_WINDOW
+        # 权限档位以字段为准，下拉框只是它的投影（见 _on_permission_changed）
+        self._permission = _DEFAULT_PERMISSION
         # 当前模型是否允许选推理强度；未拿到 provider 信息前整行先不显示
         self._effort_supported = False
         self._running = False
@@ -112,6 +126,17 @@ class PromptInput(QWidget):
         if default_index >= 0:
             self._mode_combo.setCurrentIndex(default_index)
 
+        self._permission_combo.setToolTip(_PERMISSION_HINT)
+        for mode, label, tip in _PERMISSION_OPTIONS:
+            self._permission_combo.addItem(label, mode)
+            self._permission_combo.setItemData(
+                self._permission_combo.count() - 1,
+                f"{label}：{tip}",
+                Qt.ItemDataRole.ToolTipRole,
+            )
+        self._select_permission(_DEFAULT_PERMISSION)
+        self._apply_permission_style(_DEFAULT_PERMISSION)
+
         self._effort_combo.setToolTip(_EFFORT_HINT)
         self._fill_effort_options(("low", "medium", "high"))
         # 具体能不能选等 set_effort_support 拿到当前 provider 后再定
@@ -133,6 +158,7 @@ class PromptInput(QWidget):
         buttons = QHBoxLayout()
         buttons.addWidget(QLabel("Agent："))
         buttons.addWidget(self._mode_combo)
+        buttons.addWidget(self._permission_combo)
         buttons.addWidget(self._skill_picker)
         buttons.addWidget(self._effort_label)
         buttons.addWidget(self._effort_combo)
@@ -157,6 +183,7 @@ class PromptInput(QWidget):
         self._stop_button.clicked.connect(self.stop_requested.emit)
         self._edit.submit_shortcut.connect(self._emit_text)
         self._mode_combo.currentIndexChanged.connect(self._on_mode_changed)
+        self._permission_combo.currentIndexChanged.connect(self._on_permission_changed)
         self._effort_combo.currentIndexChanged.connect(self._on_effort_changed)
         self._approval.resolved.connect(self.approval_resolved.emit)
         self._approval.height_changed.connect(self._on_approval_size_changed)
@@ -169,6 +196,68 @@ class PromptInput(QWidget):
         mode = self._mode_combo.itemData(index)
         if mode:
             self.mode_changed.emit(str(mode))
+
+    # ---- 权限档位 ----
+    def _on_permission_changed(self, index: int) -> None:
+        """用户切换权限：切到完全访问要先确认，取消则回退到原档位。
+
+        以 ``self._permission`` 为准而不是读下拉框：信号发出时下拉框已经是新值，
+        拿它当「上一档」会导致回退逻辑永远失效。
+        """
+        mode = str(self._permission_combo.itemData(index) or _DEFAULT_PERMISSION)
+        if mode == "full" and self._permission != "full" and not self._confirm_full_access():
+            self._select_permission(self._permission)
+            self._apply_permission_style(self._permission)
+            return
+        self._permission = mode
+        self._apply_permission_style(mode)
+        self.permission_changed.emit(mode)
+
+    def _confirm_full_access(self) -> bool:
+        """一次性的风险确认：跳过弹窗后没有任何兜底，必须让用户明确点「开启」。"""
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("开启完全访问")
+        box.setText("完全访问会跳过所有确认弹窗。")
+        box.setInformativeText(
+            "写文件、执行命令、运行 skill 脚本与 MCP 工具都将直接执行，不再向你确认。\n\n"
+            "确定开启吗？"
+        )
+        box.setStandardButtons(
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel
+        )
+        box.setDefaultButton(QMessageBox.StandardButton.Cancel)
+        yes = box.button(QMessageBox.StandardButton.Yes)
+        if yes is not None:
+            yes.setText("开启完全访问")
+        cancel = box.button(QMessageBox.StandardButton.Cancel)
+        if cancel is not None:
+            cancel.setText("取消")
+        return box.exec() == QMessageBox.StandardButton.Yes
+
+    def _select_permission(self, mode: str) -> None:
+        """按值选中档位；程序设置时不触发信号，避免初始化与回退被当成用户操作。"""
+        index = self._permission_combo.findData(mode)
+        if index < 0:
+            return
+        self._permission_combo.blockSignals(True)
+        self._permission_combo.setCurrentIndex(index)
+        self._permission_combo.blockSignals(False)
+
+    def _apply_permission_style(self, mode: str) -> None:
+        """完全访问时下拉框标红：任务跑起来就没有确认卡，界面上必须留个痕迹。"""
+        set_state(self._permission_combo, "danger" if mode == "full" else "")
+
+    def permission(self) -> str:
+        """当前权限档位：default（弹卡确认）或 full（完全访问）。"""
+        return self._permission
+
+    def set_permission(self, mode: str) -> None:
+        """按持久化配置恢复档位，不弹确认、不发信号。"""
+        mode = "full" if mode == "full" else _DEFAULT_PERMISSION
+        self._permission = mode
+        self._select_permission(mode)
+        self._apply_permission_style(mode)
 
     def _on_effort_changed(self, index: int) -> None:
         # 「默认」的值为空串，也要照常通知出去
@@ -367,6 +456,7 @@ class PromptInput(QWidget):
         self._edit.setDisabled(running)
         self._send_button.setDisabled(running)
         self._mode_combo.setDisabled(running)
+        self._permission_combo.setDisabled(running)
         self._skill_picker.setDisabled(running)
         # 模型不支持推理强度时本来就该一直置灰，别被「任务结束」重新点亮
         self._effort_combo.setDisabled(running or not self._effort_supported)

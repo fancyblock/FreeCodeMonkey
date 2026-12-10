@@ -31,6 +31,7 @@ from app.agent import (
     AgentRuntime,
     ApprovalDecision,
     ApprovalRequest,
+    AutoApprove,
     Workspace,
 )
 from app.agent import events as E
@@ -146,6 +147,7 @@ class MainWindow(QMainWindow):
         )
 
         self._chat_view = ChatView()
+        # 权限档位不持久化：每次启动都从「默认权限」开始，避免完全访问被无声继承
         self._prompt_input = PromptInput()
         self._prompt_list = PromptList()
         self._session_list = SessionList()
@@ -295,6 +297,7 @@ class MainWindow(QMainWindow):
         self._prompt_input.new_session_requested.connect(self._on_new_session)
         self._prompt_input.approval_resolved.connect(self._on_approval_resolved)
         self._prompt_input.approval_size_changed.connect(self._fit_input_pane)
+        self._prompt_input.permission_changed.connect(self._on_permission_changed)
         self._prompt_list.prompt_activated.connect(self._jump_to_prompt)
         self._session_list.session_activated.connect(self._on_session_activated)
         self._session_list.session_delete_requested.connect(self._on_delete_session)
@@ -1106,6 +1109,7 @@ class MainWindow(QMainWindow):
 
         mode = self._prompt_input.mode()
         effort = self._prompt_input.effort()
+        permission = self._prompt_input.permission()
         # 用户显式勾选的 skill 正文直接进 system prompt：不进会话历史，
         # 也不占 use_skill 的单轮配额（同一批名字会传给工具表去重）。
         selected_names, auto_matched = self._resolve_selected_skills(task)
@@ -1187,6 +1191,8 @@ class MainWindow(QMainWindow):
         # 本轮工具表已经绑定：禁用右侧勾选，避免界面看起来即时生效
         self._skill_panel.set_checks_enabled(False)
         detail = mode if not effort else f"{mode} · 推理强度 {self._prompt_input.effort_label()}"
+        if permission == "full":
+            detail += " · 完全访问"
         self.statusBar().showMessage(f"正在调用 {config.name}（{detail}）…")
 
         bridge = AgentBridge(self)
@@ -1194,10 +1200,13 @@ class MainWindow(QMainWindow):
         # 审批请求从工作线程发出，队列投递回界面线程铺确认卡
         bridge.approval_requested.connect(self._on_approval_requested)
         bridge.approval_expired.connect(self._on_approval_expired)
+        # 完全访问直接换掉审批通道：runtime 的 _ask 根本不会被调用，
+        # 比在每处 requires_approval 上加分支更彻底，也不会漏掉将来新增的工具。
+        approval = AutoApprove() if permission == "full" else bridge
         runtime = AgentRuntime(
             model,
             workspace,
-            bridge,
+            approval,
             mode=mode,
             context_window=config.context_window,
             skill_catalog=self._skills.catalog_text(exclude=preloaded),
@@ -1223,6 +1232,22 @@ class MainWindow(QMainWindow):
         self._session_list.set_running(self._active_session_id)
 
     # ---- 审批 ----
+    @pyqtSlot(str)
+    def _on_permission_changed(self, mode: str) -> None:
+        """权限档位变化：只做界面反馈，不落盘。
+
+        完全访问跳过全部确认卡，属于高风险状态，不应该被下一次启动无声继承；
+        重启后一律回到「默认权限」，用户要开就再明确开一次。
+        """
+        if mode == "full":
+            self.statusBar().showMessage(
+                "已开启完全访问：任务执行中不再弹出确认框", 8000
+            )
+        else:
+            self.statusBar().showMessage(
+                "已恢复默认权限：危险操作会先弹窗确认", 8000
+            )
+
     @pyqtSlot(object)
     def _on_approval_requested(self, request: ApprovalRequest) -> None:
         """把待确认的调用摆到输入区，任务线程继续在后台等着。"""

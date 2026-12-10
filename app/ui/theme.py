@@ -207,6 +207,7 @@ QLineEdit:disabled, QComboBox:disabled, QPlainTextEdit:disabled {
 }
 QComboBox QAbstractItemView {
     background: $surface;
+    color: $text;
     border: 1px solid $border;
     border-radius: 6px;
     padding: 4px;
@@ -214,6 +215,8 @@ QComboBox QAbstractItemView {
     selection-background-color: $accent_soft;
     selection-color: $text;
 }
+/* 完全访问：下拉框常驻红色，提醒确认卡已被跳过 */
+QComboBox[state="danger"] { color: $danger; border-color: $danger; }
 QPlainTextEdit[role="code"] { background: $surface_alt; border: 1px solid $border; }
 
 /* ---- 输入区里的审批卡 ---- */
