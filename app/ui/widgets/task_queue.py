@@ -45,7 +45,7 @@ _DETAIL = (
 _EMPTY_PLACEHOLDER = "（队列为空，在下方添加任务）"
 
 # 添加区输入框：任务描述常要写清上下文，留出足够行数再回车换行
-_EDITOR_HEIGHT = 128
+_EDITOR_HEIGHT = 160
 # 列表行高：贴着字高会显得挤，也给双击/右键留出落点
 _ROW_HEIGHT = 22
 
