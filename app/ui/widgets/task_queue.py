@@ -16,7 +16,8 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QPoint, QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QPoint, QRect, QRectF, QSize, Qt, pyqtSignal
+from PyQt6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPen
 from PyQt6.QtWidgets import (
     QInputDialog,
     QLabel,
@@ -25,16 +26,24 @@ from PyQt6.QtWidgets import (
     QMenu,
     QPlainTextEdit,
     QPushButton,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QVBoxLayout,
     QWidget,
 )
 
 from app.ui.icons import icon
 from app.ui.sessions import QueuedTask
+from app.ui.theme import palette
 
 _TITLE_ROLE = Qt.ItemDataRole.UserRole + 1
 _TEXT_ROLE = Qt.ItemDataRole.UserRole + 2
 _TIP_ROLE = Qt.ItemDataRole.UserRole + 3
+# 卡片绘制用的三个字段：队首（加粗+强调边框）、序号、参数后缀
+_HEAD_ROLE = Qt.ItemDataRole.UserRole + 4
+_ORDER_ROLE = Qt.ItemDataRole.UserRole + 5
+_SUFFIX_ROLE = Qt.ItemDataRole.UserRole + 6
 
 _HINT = "空闲时自动发送队首；增删改需先暂停队列。"
 _DETAIL = (
@@ -46,8 +55,13 @@ _EMPTY_PLACEHOLDER = "（队列为空，在下方添加任务）"
 
 # 添加区输入框：任务描述常要写清上下文，留出足够行数再回车换行
 _EDITOR_HEIGHT = 160
-# 列表行高：贴着字高会显得挤，也给双击/右键留出落点
-_ROW_HEIGHT = 22
+# 卡片高度：原单行文本 22px 的三倍，够放「两行描述 + 一行参数」
+_ROW_HEIGHT = 66
+# 卡片到格子边的留白：相邻卡片之间靠它露出缝隙
+_CARD_GAP = 3
+# 卡片内部留白与序号徽标尺寸
+_CARD_PAD = 6
+_BADGE_SIZE = 18
 
 
 def _effort_text(effort: str) -> str:
@@ -84,6 +98,179 @@ def task_tooltip(task: QueuedTask) -> str:
     lines.append("参数快照：" + " · ".join(detail))
     lines.append("自动发送时使用以上参数，不随输入框后续改动而变")
     return "\n".join(lines)
+
+
+def wrap_lines(
+    text: str, metrics: QFontMetrics, width: int, max_lines: int
+) -> list[str]:
+    """按像素宽折行，最多 ``max_lines`` 行，溢出的内容折进最后一行的省略号。
+
+    任务描述多为中文，按字符折即可；但英文单词不该被劈成两半，所以找到了
+    空格就回退到空格处断行。宽度极窄（放不下一个字）时也要返回内容，否则
+    卡片会画出一片空白。
+    """
+    rest = " ".join(text.split())
+    if not rest or width <= 0:
+        return []
+    lines: list[str] = []
+    while rest and len(lines) < max_lines:
+        if metrics.horizontalAdvance(rest) <= width:
+            lines.append(rest)
+            rest = ""
+            break
+        # 二分找出这一行最多能塞下多少个字符
+        low, high = 1, len(rest)
+        while low < high:
+            mid = (low + high + 1) // 2
+            if metrics.horizontalAdvance(rest[:mid]) <= width:
+                low = mid
+            else:
+                high = mid - 1
+        cut = low
+        space = rest.rfind(" ", 0, cut + 1)
+        if space > 0 and space >= cut // 2:
+            cut = space
+        lines.append(rest[:cut].rstrip())
+        rest = rest[cut:].lstrip()
+    if rest and lines:
+        lines[-1] = metrics.elidedText(
+            f"{lines[-1]} {rest}".strip(), Qt.TextElideMode.ElideRight, width
+        )
+    return lines
+
+
+class _TaskCardDelegate(QStyledItemDelegate):
+    """把每条任务画成一张卡片：序号徽标 + 最多两行描述 + 参数行。
+
+    不用 item 文本直接绘制，是因为 ``QListWidgetItem`` 只有一行、也不会换行，
+    而卡片高度是三倍行高，不放满两行描述就浪费了。``item.text()`` 仍然填成
+    「序号 + 描述 + 参数」的一行版本，供悬停提示、测试与无 delegate 时兜底。
+    """
+
+    def paint(
+        self, painter: QPainter, option: QStyleOptionViewItem, index
+    ) -> None:
+        task_id = index.data(Qt.ItemDataRole.UserRole)
+        if not task_id:
+            # 空队列的占位项：画一个虚线空框，让「这里能放任务」看得出来
+            self._paint_placeholder(painter, option, index)
+            return
+
+        pal = palette()
+        head = bool(index.data(_HEAD_ROLE))
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
+
+        card = QRectF(option.rect.adjusted(_CARD_GAP, _CARD_GAP, -_CARD_GAP, -_CARD_GAP))
+        if selected:
+            background, border = pal.accent_soft, pal.accent
+        elif hovered:
+            background, border = pal.surface_alt, pal.border_strong
+        else:
+            # 队首靠边框强调，不用深色底：底色一变就和「选中」混淆了
+            background, border = pal.surface, (pal.accent if head else pal.border)
+
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setBrush(QBrush(QColor(background)))
+        painter.setPen(QPen(QColor(border), 1))
+        painter.drawRoundedRect(card.adjusted(0.5, 0.5, -0.5, -0.5), 6, 6)
+
+        text_left = int(card.left() + _CARD_PAD + _BADGE_SIZE + 8)
+        text_width = int(card.right() - _CARD_PAD - text_left)
+
+        suffix = str(index.data(_SUFFIX_ROLE) or "")
+        suffix_font = QFont(option.font)
+        suffix_font.setPointSizeF(max(7.0, option.font.pointSizeF() - 1))
+        suffix_metrics = QFontMetrics(suffix_font)
+        suffix_height = suffix_metrics.height() if suffix else 0
+        gap = 4 if suffix else 0
+
+        body_font = QFont(option.font)
+        body_font.setBold(head)
+        metrics = QFontMetrics(body_font)
+        line_height = metrics.height()
+        body_area = card.height() - 2 * _CARD_PAD - suffix_height - gap
+        rows = max(1, min(2, int(body_area) // line_height))
+        lines = wrap_lines(str(index.data(_TEXT_ROLE) or ""), metrics, text_width, rows)
+
+        # 内容不满一张卡片时整体居中：只有一行描述的任务不该贴着上边留一片空
+        content_height = len(lines) * line_height + suffix_height + gap
+        body_top = card.top() + _CARD_PAD + max(
+            0.0, (card.height() - 2 * _CARD_PAD - content_height) / 2
+        )
+
+        # 序号徽标跟着第一行文字走，行数与字体变化时不会错位
+        badge = QRectF(
+            card.left() + _CARD_PAD,
+            body_top + (line_height - _BADGE_SIZE) / 2,
+            _BADGE_SIZE,
+            _BADGE_SIZE,
+        )
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(QColor(pal.surface_alt)))
+        painter.drawRoundedRect(badge, 4, 4)
+        order_font = QFont(option.font)
+        order_font.setBold(True)
+        order_font.setPointSizeF(max(7.0, option.font.pointSizeF() - 1))
+        painter.setFont(order_font)
+        painter.setPen(QPen(QColor(pal.accent if head else pal.text_muted)))
+        painter.drawText(
+            badge,
+            int(Qt.AlignmentFlag.AlignCenter),
+            str(index.data(_ORDER_ROLE) or ""),
+        )
+
+        painter.setFont(body_font)
+        painter.setPen(QPen(QColor(pal.text)))
+        for row, line in enumerate(lines):
+            painter.drawText(
+                QRect(
+                    text_left,
+                    int(body_top + row * line_height),
+                    text_width,
+                    line_height,
+                ),
+                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                line,
+            )
+
+        if suffix:
+            painter.setFont(suffix_font)
+            painter.setPen(QPen(QColor(pal.text_faint)))
+            painter.drawText(
+                QRectF(
+                    text_left,
+                    body_top + len(lines) * line_height + gap,
+                    text_width,
+                    suffix_height,
+                ),
+                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                suffix_metrics.elidedText(
+                    suffix, Qt.TextElideMode.ElideRight, text_width
+                ),
+            )
+        painter.restore()
+
+    def _paint_placeholder(
+        self, painter: QPainter, option: QStyleOptionViewItem, index
+    ) -> None:
+        pal = palette()
+        card = QRectF(option.rect.adjusted(_CARD_GAP, _CARD_GAP, -_CARD_GAP, -_CARD_GAP))
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        pen = QPen(QColor(pal.border), 1, Qt.PenStyle.DashLine)
+        painter.setPen(pen)
+        painter.setBrush(QBrush(QColor(pal.surface)))
+        painter.drawRoundedRect(card.adjusted(0.5, 0.5, -0.5, -0.5), 6, 6)
+        painter.setFont(option.font)
+        painter.setPen(QPen(QColor(pal.text_faint)))
+        painter.drawText(
+            card,
+            int(Qt.AlignmentFlag.AlignCenter),
+            str(index.data(Qt.ItemDataRole.DisplayRole)),
+        )
+        painter.restore()
 
 
 class TaskQueuePanel(QWidget):
@@ -130,6 +317,10 @@ class TaskQueuePanel(QWidget):
         self._list.setUniformItemSizes(True)
         self._list.setSelectionMode(QListWidget.SelectionMode.SingleSelection)
         self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._list.setMouseTracking(True)
+        self._list.viewport().setMouseTracking(True)
+        # 卡片全部自绘：圆角底、序号徽标、两行描述与参数行都在 delegate 里
+        self._list.setItemDelegate(_TaskCardDelegate(self._list))
         self._list.setToolTip("双击编辑，右键删除；启用状态下只读")
         self._list.itemDoubleClicked.connect(self._on_double_clicked)
         self._list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -245,8 +436,21 @@ class TaskQueuePanel(QWidget):
             if self._enabled
             else "双击编辑，右键删除"
         )
+        self._refresh_head()
         self._sync_toggle()
         self._update_summary()
+
+    def _refresh_head(self) -> None:
+        """队首强调只在「运行中」成立：暂停后那条边框必须退回去。
+
+        暂停走的是 ``set_enabled_state``，不会重建列表，所以只能在这里逐条改
+        数据。改完请求一次重绘，卡片才会跟着变色。
+        """
+        for row in range(self._list.count()):
+            item = self._list.item(row)
+            if item.data(Qt.ItemDataRole.UserRole):
+                item.setData(_HEAD_ROLE, self._enabled and row == 0)
+        self._list.viewport().update()
 
     def _submit_editor(self, text: str | None = None) -> None:
         if self._enabled:
@@ -310,6 +514,7 @@ class TaskQueuePanel(QWidget):
                 # 空栏也留一句话：否则只剩一片空白，看不出这里是「能加任务」的
                 empty = QListWidgetItem(_EMPTY_PLACEHOLDER)
                 empty.setFlags(Qt.ItemFlag.NoItemFlags)
+                empty.setSizeHint(QSize(0, _ROW_HEIGHT))
                 empty.setToolTip(_DETAIL)
                 self._list.addItem(empty)
             for index, task in enumerate(self._tasks, start=1):
@@ -318,17 +523,13 @@ class TaskQueuePanel(QWidget):
                 if suffix:
                     label += f"  · {suffix}"
                 item = QListWidgetItem(label)
-                # 默认行高贴着字高，几条任务挤成一片；给一点留白更好点中
                 item.setSizeHint(QSize(0, _ROW_HEIGHT))
                 item.setData(Qt.ItemDataRole.UserRole, task.id)
                 item.setData(_TEXT_ROLE, task.text)
                 item.setData(_TIP_ROLE, task_tooltip(task))
+                item.setData(_ORDER_ROLE, index)
+                item.setData(_SUFFIX_ROLE, suffix)
                 item.setToolTip(str(item.data(_TIP_ROLE)))
-                if self._enabled and index == 1:
-                    # 队首就是下一个要自动发送的：加粗让它一眼可见
-                    font = item.font()
-                    font.setBold(True)
-                    item.setFont(font)
                 self._list.addItem(item)
         finally:
             self._list.blockSignals(False)

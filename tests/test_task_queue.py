@@ -17,13 +17,20 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from PyQt6.QtCore import QSettings
+from PyQt6.QtGui import QFont, QFontMetrics
 from PyQt6.QtWidgets import QApplication
 
 from app.config import Settings
 from app.core import ProviderConfig, ProviderManager, ProviderStore
 from app.ui import MainWindow
 from app.ui.sessions import QueuedTask, Session
-from app.ui.widgets.task_queue import TaskQueuePanel
+from app.ui.widgets.task_queue import (
+    _HEAD_ROLE,
+    _ROW_HEIGHT,
+    TaskQueuePanel,
+    _TaskCardDelegate,
+    wrap_lines,
+)
 from store_support import workspace_store_factory
 
 
@@ -127,6 +134,33 @@ class TaskQueuePanelTest(unittest.TestCase):
         self.assertFalse(panel.enabled())
         self.assertEqual(button.text(), "启用队列")
         self.assertIn("已暂停", panel.summary_text())
+
+    def test_rows_are_card_sized(self) -> None:
+        """每条任务占三倍行高，并由自绘 delegate 画成卡片。"""
+        panel = TaskQueuePanel()
+        panel.set_tasks([_task("一"), _task("二")])
+        self.assertIsInstance(panel._list.itemDelegate(), _TaskCardDelegate)
+        self.assertEqual(panel._list.item(0).sizeHint().height(), _ROW_HEIGHT)
+        self.assertEqual(_ROW_HEIGHT, 66)
+
+    def test_head_highlight_follows_enabled_state(self) -> None:
+        """队首边框只在运行中成立：暂停后不能还留着「下一个就是它」的暗示。"""
+        panel = TaskQueuePanel()
+        panel.set_tasks([_task("一"), _task("二")], enabled=True)
+        self.assertTrue(panel._list.item(0).data(_HEAD_ROLE))
+        self.assertFalse(panel._list.item(1).data(_HEAD_ROLE))
+
+        panel.set_enabled_state(False)
+        self.assertFalse(panel._list.item(0).data(_HEAD_ROLE))
+
+    def test_wrap_lines_limits_rows_and_elides(self) -> None:
+        metrics = QFontMetrics(QFont())
+        lines = wrap_lines("很长的任务描述" * 20, metrics, 100, 2)
+        self.assertEqual(len(lines), 2)
+        self.assertIn("…", lines[1])
+        # 空文本与不可用宽度都不该画出内容
+        self.assertEqual(wrap_lines("  ", metrics, 100, 2), [])
+        self.assertEqual(wrap_lines("有内容", metrics, 0, 2), [])
 
     def test_set_enabled_state_syncs_button_silently(self) -> None:
         """主窗口暂停队列时只回写状态，不能把按钮点成一次新的启用。"""
