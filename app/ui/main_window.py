@@ -954,13 +954,13 @@ class MainWindow(QMainWindow):
 
     @pyqtSlot(bool)
     def _on_queue_enabled_changed(self, enabled: bool) -> None:
-        """用户点了队列最上方的「启用」：写回本会话，启用时立刻发队首。"""
+        """用户点了队列顶部的开关：写回本会话，启用时立刻发队首。"""
         session = self._active_session()
         session.queue_enabled = bool(enabled)
         self._prompt_input.set_queue_locked(session.queue_enabled)
         if not enabled:
             self.statusBar().showMessage(
-                f"任务队列已禁止 · {len(session.queue)} 个任务保留，手动发送恢复"
+                f"任务队列已暂停 · {len(session.queue)} 个任务保留，手动发送恢复"
             )
             return
         self.statusBar().showMessage(f"任务队列已启用 · {len(session.queue)} 个待执行")

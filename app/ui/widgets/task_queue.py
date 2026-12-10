@@ -9,13 +9,15 @@
 - 启用状态下不许增删改：队列正在被自动消费，手改顺序或删条目会让「第几个
   任务在跑」变得难以解释。开关本身任何时候都能点，那是唯一能刹车的入口。
 - 关闭状态下只是不推进，已经排进去的任务保持原样，不会因为关一次开关丢掉。
+
+顶部的开关是一个可勾选按钮而不是复选框：它同时承担「状态显示」和「动作」两
+个角色，启用时变成红色的「暂停队列」，一眼就能看出「现在正在跑、点一下就停」。
 """
 
 from __future__ import annotations
 
 from PyQt6.QtCore import QPoint, QSize, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
-    QCheckBox,
     QInputDialog,
     QLabel,
     QListWidget,
@@ -34,7 +36,7 @@ _TITLE_ROLE = Qt.ItemDataRole.UserRole + 1
 _TEXT_ROLE = Qt.ItemDataRole.UserRole + 2
 _TIP_ROLE = Qt.ItemDataRole.UserRole + 3
 
-_HINT = "空闲时自动发送队首；增删改需先禁止队列。"
+_HINT = "空闲时自动发送队首；增删改需先暂停队列。"
 _DETAIL = (
     "队列跟着会话走：每个会话各有一份，切换会话就换成那一轮的任务。\n"
     "启用后本会话一空闲就发出队首任务并把它移出列表；停止或出错会自动暂停。\n"
@@ -109,17 +111,17 @@ class TaskQueuePanel(QWidget):
         title.setProperty("role", "section")
         title.setToolTip(_DETAIL)
 
-        self._enable_box = QCheckBox("启用")
-        self._enable_box.setToolTip(
-            "启用后，本会话空闲时自动发送队首任务；随时可以取消，取消不会丢任务"
-        )
-        self._enable_box.toggled.connect(self._on_enabled_toggled)
+        # 开关按钮：勾选态 = 队列在跑。文字与配色都由勾选态驱动（见 theme.QSS）
+        self._toggle_button = QPushButton()
+        self._toggle_button.setObjectName("queueToggle")
+        self._toggle_button.setCheckable(True)
+        self._toggle_button.toggled.connect(self._on_enabled_toggled)
 
         header = QVBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
-        header.setSpacing(2)
+        header.setSpacing(4)
         header.addWidget(title)
-        header.addWidget(self._enable_box)
+        header.addWidget(self._toggle_button)
 
         self._list = QListWidget()
         self._list.setMinimumWidth(120)
@@ -162,18 +164,11 @@ class TaskQueuePanel(QWidget):
         """整表重建：切会话、增删改与推进之后都由主窗口调用。"""
         self._tasks = list(tasks)
         self._enabled = bool(enabled)
-        # 开关是「程序同步」而不是用户操作：屏蔽信号，避免回灌成一次新的启用
-        self._enable_box.blockSignals(True)
-        self._enable_box.setChecked(self._enabled)
-        self._enable_box.blockSignals(False)
         self._rebuild()
 
     def set_enabled_state(self, enabled: bool) -> None:
         """只改启用状态（主窗口在暂停队列后回写），不发信号、不碰任务表。"""
         self._enabled = bool(enabled)
-        self._enable_box.blockSignals(True)
-        self._enable_box.setChecked(self._enabled)
-        self._enable_box.blockSignals(False)
         self._apply_mode()
 
     def enabled(self) -> bool:
@@ -217,19 +212,40 @@ class TaskQueuePanel(QWidget):
     def _on_enabled_toggled(self, checked: bool) -> None:
         self._enabled = checked
         self._apply_mode()
-        # 启用时把焦点从窄输入框里拿走：队列跑起来后这里本来就是只读的
         self.enabled_changed.emit(checked)
 
+    def _sync_toggle(self) -> None:
+        """把启用状态同步到按钮上：勾选态、文案与提示语一起换。
+
+        按钮本身是「程序同步」而不是用户操作，所以屏蔽信号，避免回灌成
+        一次新的启用请求；颜色由 ``theme.QSS`` 里的 ``:checked`` 规则接管，
+        控件这边不用手工刷样式。
+        """
+        self._toggle_button.blockSignals(True)
+        self._toggle_button.setChecked(self._enabled)
+        self._toggle_button.blockSignals(False)
+        if self._enabled:
+            self._toggle_button.setText("暂停队列")
+            self._toggle_button.setToolTip(
+                "队列正在自动推进：点一下暂停，剩余任务原样保留，不会丢"
+            )
+        else:
+            self._toggle_button.setText("启用队列")
+            self._toggle_button.setToolTip(
+                "启用后，本会话空闲时自动发送队首任务；随时可以暂停，暂停不会丢任务"
+            )
+
     def _apply_mode(self) -> None:
-        """按启用状态切换可编辑性：启用时列表与添加区整体只读。"""
+        """按启用状态切换可编辑性与开关外观：启用时列表与添加区整体只读。"""
         editable = not self._enabled
         self._editor.setEnabled(editable)
         self._edit_button.setEnabled(editable)
         self._list.setToolTip(
-            "队列已启用：正在按顺序自动发送，先取消勾选才能增删改"
+            "队列已启用：正在按顺序自动发送，先点「暂停队列」才能增删改"
             if self._enabled
             else "双击编辑，右键删除"
         )
+        self._sync_toggle()
         self._update_summary()
 
     def _submit_editor(self, text: str | None = None) -> None:
@@ -271,11 +287,11 @@ class TaskQueuePanel(QWidget):
         menu = QMenu(self)
         edit_action = menu.addAction("编辑…")
         delete_action = menu.addAction("删除")
-        # 只置灰、不禁用整个菜单：置灰本身就是「先禁止队列」的提示
+        # 只置灰、不禁用整个菜单：置灰本身就是「先暂停队列」的提示
         edit_action.setEnabled(not self._enabled)
         delete_action.setEnabled(not self._enabled)
         if self._enabled:
-            hint = menu.addAction("队列已启用，先取消勾选才能修改")
+            hint = menu.addAction("队列已启用，先点「暂停队列」才能修改")
             hint.setEnabled(False)
             menu.insertAction(edit_action, hint)
             menu.insertSeparator(edit_action)
@@ -320,9 +336,9 @@ class TaskQueuePanel(QWidget):
 
     def _update_summary(self) -> None:
         if not self._tasks:
-            head = "已启用 · 队列为空" if self._enabled else "已禁止 · 队列为空"
+            head = "运行中 · 队列为空" if self._enabled else "已暂停 · 队列为空"
         elif self._enabled:
-            head = f"已启用 · 剩 {len(self._tasks)} 个待执行"
+            head = f"运行中 · 剩 {len(self._tasks)} 个待执行"
         else:
-            head = f"已禁止 · {len(self._tasks)} 个等待启用"
+            head = f"已暂停 · {len(self._tasks)} 个等待启用"
         self._summary.setText(head + "\n" + _HINT)

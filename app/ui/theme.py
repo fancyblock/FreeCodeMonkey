@@ -181,6 +181,27 @@ QPushButton#primary:disabled {
 }
 QPushButton#danger { color: $danger; border-color: $danger; }
 QPushButton#danger:hover { background: $danger; color: $on_accent; }
+/* 任务队列开关：一个按钮两种语气。未启用=可开始（品牌色实底），
+   已启用=刹车（白底红字，hover 直接变红），勾选态由 setCheckable 驱动 */
+QPushButton#queueToggle {
+    background: $accent;
+    color: $on_accent;
+    border: 1px solid $accent;
+    font-weight: 600;
+}
+QPushButton#queueToggle:hover { background: $accent_hover; border-color: $accent_hover; }
+QPushButton#queueToggle:pressed { background: $accent_hover; }
+QPushButton#queueToggle:checked {
+    background: $surface;
+    color: $danger;
+    border-color: $danger;
+}
+QPushButton#queueToggle:checked:hover { background: $danger; color: $on_accent; }
+QPushButton#queueToggle:disabled {
+    background: $border_strong;
+    border-color: $border_strong;
+    color: $surface;
+}
 QPushButton#icon { background: transparent; border: none; padding: 2px; border-radius: 4px; }
 QPushButton#icon:hover { background: $surface_alt; }
 QPushButton#icon:pressed { background: $border; }

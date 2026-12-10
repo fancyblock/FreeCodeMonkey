@@ -104,8 +104,40 @@ class TaskQueuePanelTest(unittest.TestCase):
         self.assertTrue(panel.enabled())
         self.assertEqual(received, [])
 
-        panel._enable_box.setChecked(False)
+        panel._toggle_button.setChecked(False)
         self.assertEqual(received, [False])
+
+    def test_toggle_button_reflects_state_in_text(self) -> None:
+        """开关是一个按钮：文案随状态换，配色交给 QSS 的 :checked 规则。"""
+        panel = TaskQueuePanel()
+        button = panel._toggle_button
+        # QSS 靠 objectName 命中规则，改名字两态样式就一起失效
+        self.assertEqual(button.objectName(), "queueToggle")
+        self.assertTrue(button.isCheckable())
+        self.assertEqual(button.text(), "启用队列")
+        self.assertIn("自动发送队首", button.toolTip())
+
+        button.click()
+        self.assertTrue(panel.enabled())
+        self.assertEqual(button.text(), "暂停队列")
+        self.assertIn("原样保留", button.toolTip())
+        self.assertIn("运行中", panel.summary_text())
+
+        button.click()
+        self.assertFalse(panel.enabled())
+        self.assertEqual(button.text(), "启用队列")
+        self.assertIn("已暂停", panel.summary_text())
+
+    def test_set_enabled_state_syncs_button_silently(self) -> None:
+        """主窗口暂停队列时只回写状态，不能把按钮点成一次新的启用。"""
+        panel = TaskQueuePanel()
+        received: list[bool] = []
+        panel.enabled_changed.connect(received.append)
+
+        panel.set_enabled_state(True)
+        self.assertTrue(panel._toggle_button.isChecked())
+        self.assertEqual(panel._toggle_button.text(), "暂停队列")
+        self.assertEqual(received, [])
 
     def test_item_shows_order_and_permission_snapshot(self) -> None:
         panel = TaskQueuePanel()
@@ -121,7 +153,9 @@ class TaskQueuePanelTest(unittest.TestCase):
         self.assertIn("完全访问", text)
         self.assertTrue(panel.item_text(1).startswith("2. 补充文档"))
         self.assertIn("完全访问", panel._list.item(0).toolTip())
-        self.assertIn("已禁止", panel.summary_text())
+        self.assertIn("已暂停", panel.summary_text())
+        self.assertEqual(panel._toggle_button.text(), "启用队列")
+        self.assertFalse(panel._toggle_button.isChecked())
 
 
 class QueuedTaskStoreTest(unittest.TestCase):
@@ -237,7 +271,7 @@ class QueueFlowTest(_QueueFixture, unittest.TestCase):
         window._sync_task_queue()
 
         with patch.object(MainWindow, "_start_task", return_value=True) as start:
-            window._task_queue._enable_box.setChecked(True)
+            window._task_queue._toggle_button.setChecked(True)
             start.assert_called_once()
             self.assertEqual(start.call_args.args[0], "第一件事")
             self.assertEqual(start.call_args.kwargs["mode"], "plan")
@@ -263,14 +297,14 @@ class QueueFlowTest(_QueueFixture, unittest.TestCase):
         window._sync_task_queue()
         window._prompt_input._edit.setPlainText("我还在写的另一段")
         with patch.object(MainWindow, "_start_task", return_value=True):
-            window._task_queue._enable_box.setChecked(True)
+            window._task_queue._toggle_button.setChecked(True)
         self.assertEqual(window._prompt_input.to_plain_text(), "我还在写的另一段")
         window.close()
 
     def test_enable_with_empty_queue_does_nothing(self) -> None:
         window = self._window()
         with patch.object(MainWindow, "_start_task", return_value=True) as start:
-            window._task_queue._enable_box.setChecked(True)
+            window._task_queue._toggle_button.setChecked(True)
             start.assert_not_called()
         self.assertTrue(window._active_session().queue_enabled)
         window.close()
@@ -284,7 +318,7 @@ class QueueFlowTest(_QueueFixture, unittest.TestCase):
         window._manager.remove("p1")
         self.assertIsNone(window._manager.active_config)
 
-        window._task_queue._enable_box.setChecked(True)
+        window._task_queue._toggle_button.setChecked(True)
 
         session = window._active_session()
         self.assertEqual([t.text for t in session.queue], ["还会再跑"])
