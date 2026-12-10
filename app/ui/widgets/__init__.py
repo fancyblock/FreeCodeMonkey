@@ -9,6 +9,7 @@ from .prompt_list import PromptList
 from .session_list import SessionList
 from .skill_panel import SkillPanel
 from .skill_picker import SkillPicker
+from .task_queue import TaskQueuePanel
 
 __all__ = [
     "ApprovalPanel",
@@ -20,4 +21,5 @@ __all__ = [
     "SessionList",
     "SkillPanel",
     "SkillPicker",
+    "TaskQueuePanel",
 ]

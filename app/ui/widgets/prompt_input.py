@@ -52,6 +52,15 @@ _EFFORT_OPTIONS = {
 _DEFAULT_EFFORT = ""
 _EFFORT_HINT = "控制模型花多少力气推理：越高越慢，复杂任务更稳"
 
+
+def effort_text(effort: str) -> str:
+    """推理强度的显示名。
+
+    主窗口拿它给队列任务的参数快照拼状态栏文案：队列发送不经过输入框，
+    读不到 ``effort_label()``。
+    """
+    return _EFFORT_OPTIONS.get(effort, (effort or "默认", ""))[0]
+
 # 还没有任何一轮的用量时的占位，保持标签常驻，避免布局跳动
 _TOKEN_PLACEHOLDER = "—"
 
@@ -98,6 +107,8 @@ class PromptInput(QWidget):
         # 当前模型是否允许选推理强度；未拿到 provider 信息前整行先不显示
         self._effort_supported = False
         self._running = False
+        # 任务队列启用中：手动发送整体锁住，由队列独占这个会话的推进权
+        self._queue_locked = False
         self._send_button = QPushButton("发送 (Ctrl+Enter)")
         self._send_button.setObjectName("primary")
         self._send_button.setIcon(icon("send", palette().on_accent, 14))
@@ -303,7 +314,9 @@ class PromptInput(QWidget):
         self._effort_combo.setVisible(visible)
         if visible:
             self._fill_effort_options(support.levels)
-        self._effort_combo.setEnabled(self._effort_supported and not self._running)
+        self._effort_combo.setEnabled(
+            self._effort_supported and not self._running and not self._queue_locked
+        )
         self._effort_combo.setToolTip(
             _EFFORT_HINT if self._effort_supported else support.reason or _EFFORT_HINT
         )
@@ -453,15 +466,36 @@ class PromptInput(QWidget):
     def set_running(self, running: bool) -> None:
         """任务进行中：禁用输入与发送，显示停止按钮。"""
         self._running = running
-        self._edit.setDisabled(running)
-        self._send_button.setDisabled(running)
-        self._mode_combo.setDisabled(running)
-        self._permission_combo.setDisabled(running)
-        self._skill_picker.setDisabled(running)
-        # 模型不支持推理强度时本来就该一直置灰，别被「任务结束」重新点亮
-        self._effort_combo.setDisabled(running or not self._effort_supported)
-        # 任务执行中不允许换会话，按钮同步置灰，避免点了没反应
-        self._new_session_button.setDisabled(running)
+        self._apply_input_enabled()
         self._stop_button.setVisible(running)
         if not running:
             self._edit.setFocus()
+
+    def set_queue_locked(self, locked: bool) -> None:
+        """队列启用中：手动发送与参数选择整体禁用。
+
+        只锁「发出一条新任务」这条路，停止按钮与确认卡照旧可用——队列跑
+        起来之后更需要能立刻刹车。队列里的任务用的是各自记录的参数快照，
+        与这里的下拉框无关，所以一起锁掉不会影响它们。
+        """
+        self._queue_locked = locked
+        self._edit.setToolTip(
+            "任务队列已启用：手动发送暂不可用，取消「启用」后恢复" if locked else ""
+        )
+        self._apply_input_enabled()
+
+    def queue_locked(self) -> bool:
+        return self._queue_locked
+
+    def _apply_input_enabled(self) -> None:
+        """输入区可编辑性 = 空闲 且 队列未接管；两个条件合一，互不覆盖。"""
+        disabled = self._running or self._queue_locked
+        self._edit.setDisabled(disabled)
+        self._send_button.setDisabled(disabled)
+        self._mode_combo.setDisabled(disabled)
+        self._permission_combo.setDisabled(disabled)
+        self._skill_picker.setDisabled(disabled)
+        # 模型不支持推理强度时本来就该一直置灰，别被「任务结束」重新点亮
+        self._effort_combo.setDisabled(disabled or not self._effort_supported)
+        # 任务执行中或队列接管时不允许换会话，按钮同步置灰，避免点了没反应
+        self._new_session_button.setDisabled(disabled)
