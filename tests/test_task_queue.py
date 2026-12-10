@@ -162,6 +162,35 @@ class TaskQueuePanelTest(unittest.TestCase):
         self.assertEqual(wrap_lines("  ", metrics, 100, 2), [])
         self.assertEqual(wrap_lines("有内容", metrics, 0, 2), [])
 
+    def test_clear_requires_confirmation(self) -> None:
+        """清空要过一次确认；取消就是什么都没发生。"""
+        panel = TaskQueuePanel()
+        panel.set_tasks([_task("一"), _task("二")])
+        cleared: list[bool] = []
+        panel.queue_cleared.connect(lambda: cleared.append(True))
+
+        with patch.object(TaskQueuePanel, "_confirm_clear", return_value=False):
+            panel._clear_button.click()
+        self.assertEqual(cleared, [])
+
+        with patch.object(TaskQueuePanel, "_confirm_clear", return_value=True):
+            panel._clear_button.click()
+        self.assertEqual(cleared, [True])
+
+    def test_clear_button_disabled_when_running_or_empty(self) -> None:
+        panel = TaskQueuePanel()
+        self.assertFalse(panel._clear_button.isEnabled())
+
+        panel.set_tasks([_task("一")])
+        self.assertTrue(panel._clear_button.isEnabled())
+
+        panel.set_enabled_state(True)
+        self.assertFalse(panel._clear_button.isEnabled())
+        # 置灰的按钮点不动，确认框也不该弹出来
+        with patch.object(TaskQueuePanel, "_confirm_clear", return_value=True) as box:
+            panel._clear_button.click()
+            box.assert_not_called()
+
     def test_set_enabled_state_syncs_button_silently(self) -> None:
         """主窗口暂停队列时只回写状态，不能把按钮点成一次新的启用。"""
         panel = TaskQueuePanel()
@@ -362,6 +391,25 @@ class QueueFlowTest(_QueueFixture, unittest.TestCase):
             entry[1] for entry in window._chat_view.entries() if entry[0] == "sys"
         ]
         self.assertTrue(any("LLM Provider" in text for text in system_texts))
+        window.close()
+
+    def test_clear_queue_wipes_list_and_persists(self) -> None:
+        """确认清空后：列表清光、按钮置灰、存储里也不再挂着这些任务。"""
+        window = self._window()
+        session = window._active_session()
+        session.queue = [_task("一"), _task("二")]
+        window._sync_task_queue()
+        self.assertTrue(window._task_queue._clear_button.isEnabled())
+
+        with patch.object(TaskQueuePanel, "_confirm_clear", return_value=True):
+            window._task_queue._clear_button.click()
+
+        self.assertEqual(session.queue, [])
+        # 空队列只剩那句占位提示
+        self.assertEqual(window._task_queue.item_count(), 1)
+        self.assertFalse(window._task_queue._clear_button.isEnabled())
+        sessions, _active = window._session_store.load()
+        self.assertEqual([t for s in sessions for t in s.queue], [])
         window.close()
 
     def test_error_pauses_queue_and_keeps_remaining(self) -> None:

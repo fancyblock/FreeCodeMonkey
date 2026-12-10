@@ -217,6 +217,12 @@ QPushButton#primary:disabled {
 }
 QPushButton#danger { color: $danger; border-color: $danger; }
 QPushButton#danger:hover { background: $danger; color: $on_accent; }
+/* #danger 的 id 选择器比 :disabled 更具体，不补这条的话置灰后仍是红字红框 */
+QPushButton#danger:disabled {
+    background: $surface_alt;
+    color: $text_faint;
+    border-color: $border;
+}
 /* 任务队列开关：一个按钮两种语气。未启用=可开始（品牌色实底），
    已启用=刹车（白底红字，hover 直接变红），勾选态由 setCheckable 驱动 */
 QPushButton#queueToggle {

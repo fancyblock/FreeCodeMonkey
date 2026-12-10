@@ -326,6 +326,7 @@ class MainWindow(QMainWindow):
         self._task_queue.task_added.connect(self._on_queue_task_added)
         self._task_queue.task_deleted.connect(self._on_queue_task_deleted)
         self._task_queue.task_edited.connect(self._on_queue_task_edited)
+        self._task_queue.queue_cleared.connect(self._on_queue_cleared)
         self._provider_combo.currentIndexChanged.connect(self._on_provider_changed)
         self._mcp_picker.server_toggled.connect(self._on_mcp_toggled)
         self._mcp_picker.manage_requested.connect(self._open_mcp_settings)
@@ -1009,6 +1010,18 @@ class MainWindow(QMainWindow):
                 self._sync_task_queue()
                 self._save_store()
                 return
+
+    @pyqtSlot()
+    def _on_queue_cleared(self) -> None:
+        """清空本会话的待执行列表；确认框由队列栏自己弹。"""
+        session = self._active_session()
+        count = len(session.queue)
+        if not count:
+            return
+        session.queue = []
+        self._sync_task_queue()
+        self._save_store()
+        self.statusBar().showMessage(f"已清空任务队列（{count} 个任务）")
 
     def _pump_task_queue(self) -> None:
         """空闲时取队首发送。

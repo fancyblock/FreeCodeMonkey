@@ -24,6 +24,7 @@ from PyQt6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMenu,
+    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QStyle,
@@ -276,8 +277,10 @@ class _TaskCardDelegate(QStyledItemDelegate):
 class TaskQueuePanel(QWidget):
     """可滚动的待发送任务列表 + 启用开关。"""
 
-    # 用户点了「启用」复选框：主窗口据此写回会话并开始推进
+    # 用户点了「启用」按钮：主窗口据此写回会话并开始推进
     enabled_changed = pyqtSignal(bool)
+    # 用户在确认框里点了「清空」：主窗口负责真正清掉本会话的队列
+    queue_cleared = pyqtSignal()
     # 用户在底部输入区点了「添加」：新任务文本
     task_added = pyqtSignal(str)
     task_deleted = pyqtSignal(str)
@@ -335,6 +338,12 @@ class TaskQueuePanel(QWidget):
         # 不走 clicked 的 checked 参数：这里只想要一次无参调用
         self._edit_button.clicked.connect(lambda: self._submit_editor())
 
+        # 清空是破坏性动作：红字描边放在最下面，点下去还要过一次确认
+        self._clear_button = QPushButton("清空队列")
+        self._clear_button.setObjectName("danger")
+        self._clear_button.setToolTip("删除全部待执行任务")
+        self._clear_button.clicked.connect(self._on_clear_clicked)
+
         self._summary = QLabel()
         self._summary.setProperty("role", "caption")
         self._summary.setWordWrap(True)
@@ -347,6 +356,7 @@ class TaskQueuePanel(QWidget):
         layout.addWidget(self._list, 1)
         layout.addWidget(self._editor)
         layout.addWidget(self._edit_button)
+        layout.addWidget(self._clear_button)
         layout.addWidget(self._summary)
         self.setMinimumWidth(190)
 
@@ -405,6 +415,36 @@ class TaskQueuePanel(QWidget):
         self._apply_mode()
         self.enabled_changed.emit(checked)
 
+    def _on_clear_clicked(self) -> None:
+        """清空全部待执行任务；先过确认框，取消就当作没点。"""
+        if self._enabled or not self._tasks:
+            return
+        if not self._confirm_clear(len(self._tasks)):
+            return
+        self.queue_cleared.emit()
+
+    def _confirm_clear(self, count: int) -> bool:
+        """破坏性动作的确认：默认按钮是「取消」，误按一次回车不会清空队列。"""
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("清空队列")
+        box.setText(f"删除全部 {count} 个待执行任务？")
+        box.setInformativeText(
+            "清空后无法撤销，需要重新逐条添加。\n\n"
+            "只清空排队中的任务；已经在执行的那一轮不受影响。"
+        )
+        box.setStandardButtons(
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel
+        )
+        box.setDefaultButton(QMessageBox.StandardButton.Cancel)
+        yes = box.button(QMessageBox.StandardButton.Yes)
+        if yes is not None:
+            yes.setText("清空")
+        cancel = box.button(QMessageBox.StandardButton.Cancel)
+        if cancel is not None:
+            cancel.setText("取消")
+        return box.exec() == QMessageBox.StandardButton.Yes
+
     def _sync_toggle(self) -> None:
         """把启用状态同步到按钮上：勾选态、文案与提示语一起换。
 
@@ -431,6 +471,16 @@ class TaskQueuePanel(QWidget):
         editable = not self._enabled
         self._editor.setEnabled(editable)
         self._edit_button.setEnabled(editable)
+        # 清空和增删改同一道约束：运行中不许动列表。空队列时也没什么可清
+        self._clear_button.setEnabled(editable and bool(self._tasks))
+        if self._enabled:
+            self._clear_button.setToolTip("队列正在运行，先点「暂停队列」才能清空")
+        elif not self._tasks:
+            self._clear_button.setToolTip("队列里还没有任务")
+        else:
+            self._clear_button.setToolTip(
+                f"删除全部 {len(self._tasks)} 个待执行任务（会先确认）"
+            )
         self._list.setToolTip(
             "队列已启用：正在按顺序自动发送，先点「暂停队列」才能增删改"
             if self._enabled
