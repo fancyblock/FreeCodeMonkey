@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>聊天记录区（ChatView）技术说明</title>
+<style>
+  @page { size: A4; margin: 11mm 12mm; }
+
+  * { box-sizing: border-box; }
+
+  html, body { margin: 0; padding: 0; background: #e9ecf0; }
+
+  body {
+    font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+    color: #1f2328;
+    font-size: 8.4pt;
+    line-height: 1.42;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .sheet {
+    width: 210mm;
+    min-height: 297mm;
+    margin: 16px auto;
+    padding: 11mm 12mm;
+    background: #ffffff;
+    box-shadow: 0 1px 3px rgba(0,0,0,.10), 0 8px 24px rgba(0,0,0,.06);
+  }
+
+  code, .mono {
+    font-family: Consolas, "Cascadia Mono", "Courier New", monospace;
+    font-size: 7.7pt;
+  }
+
+  header {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 10mm;
+    padding-bottom: 2.6mm;
+    border-bottom: 1.4pt solid #1f2328;
+    margin-bottom: 2.6mm;
+  }
+
+  h1 {
+    font-size: 14.5pt;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    margin: 0 0 1.2mm 0;
+    line-height: 1.2;
+  }
+
+  .sub { color: #5b636d; font-size: 8.2pt; margin: 0; }
+
+  .meta {
+    text-align: right;
+    color: #8b939d;
+    font-size: 7pt;
+    line-height: 1.55;
+    white-space: nowrap;
+    flex: none;
+  }
+
+  .meta b { color: #5b636d; font-weight: 500; }
+
+  .tldr {
+    border-left: 3pt solid #2f6feb;
+    background: #f4f6f9;
+    padding: 2.1mm 3mm;
+    margin-bottom: 2.4mm;
+    font-size: 8.5pt;
+    line-height: 1.5;
+  }
+
+  .tldr .lead { font-weight: 600; color: #2f6feb; }
+
+  h2 {
+    font-size: 9.4pt;
+    font-weight: 600;
+    margin: 0 0 1.3mm 0;
+    padding-bottom: 0.8mm;
+    border-bottom: 0.5pt solid #e3e6ea;
+    display: flex;
+    align-items: baseline;
+    gap: 2mm;
+  }
+
+  h2 .num {
+    font-family: Consolas, monospace;
+    font-size: 7.4pt;
+    color: #2f6feb;
+    font-weight: 500;
+  }
+
+  section { margin-bottom: 2.2mm; }
+  section:last-of-type { margin-bottom: 0; }
+
+  .fig {
+    border: 0.5pt solid #e3e6ea;
+    background: #fbfcfd;
+    padding: 1.6mm 3mm 0.6mm;
+    margin: 0 0 2.4mm 0;
+  }
+
+  .fig svg { display: block; width: 100%; height: auto; }
+
+  .fig figcaption {
+    font-size: 7pt;
+    color: #8b939d;
+    margin-top: 0.4mm;
+    text-align: center;
+  }
+
+  .layers { display: grid; gap: 0.9mm; }
+
+  .layer {
+    display: grid;
+    grid-template-columns: 21.5mm 1fr;
+    gap: 2.4mm;
+    align-items: baseline;
+    padding-left: 2mm;
+    border-left: 2pt solid #d3d8de;
+  }
+
+  .layer.key { border-left-color: #2f6feb; }
+
+  .layer .name {
+    font-family: Consolas, "Cascadia Mono", monospace;
+    font-size: 7.3pt;
+    font-weight: 600;
+    color: #1f2328;
+    white-space: nowrap;
+    overflow-wrap: normal;
+    line-height: 1.35;
+  }
+
+  .layer .desc { color: #3d444d; line-height: 1.42; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 7.9pt; }
+
+  thead th {
+    text-align: left;
+    font-weight: 600;
+    font-size: 7.2pt;
+    color: #5b636d;
+    padding: 0.9mm 1.6mm;
+    border-bottom: 1pt solid #d3d8de;
+    white-space: nowrap;
+  }
+
+  tbody td {
+    padding: 0.7mm 1.6mm;
+    border-bottom: 0.5pt solid #eef0f3;
+    vertical-align: top;
+  }
+
+  tbody tr:nth-child(even) { background: #fafbfc; }
+
+  td.k { font-family: Consolas, monospace; font-size: 7.6pt; white-space: nowrap; }
+
+  .tag {
+    display: inline-block;
+    font-size: 6.9pt;
+    padding: 0.1mm 1.1mm;
+    border-radius: 2px;
+    font-family: Consolas, monospace;
+  }
+
+  .tag + .tag { margin-left: 1mm; }
+
+  .t-info  { background: #e8f0fe; color: #2359c9; }
+  .t-ok    { background: #e6f4ec; color: #1a7f4b; }
+  .t-bad   { background: #fbeae8; color: #c0392b; }
+  .t-muted { background: #eef0f3; color: #5b636d; }
+
+  .notes { display: grid; grid-template-columns: 1fr 1fr; gap: 2.2mm 4.6mm; }
+
+  .note h3 {
+    font-size: 8.2pt;
+    font-weight: 600;
+    margin: 0 0 0.8mm 0;
+    color: #1f2328;
+  }
+
+  .note h3 span {
+    color: #8b939d;
+    font-family: Consolas, monospace;
+    font-size: 7.2pt;
+    font-weight: 400;
+    margin-right: 1.2mm;
+  }
+
+  .note ul {
+    margin: 0;
+    padding-left: 3.2mm;
+    color: #3d444d;
+    line-height: 1.42;
+  }
+
+  .note li { margin-bottom: 0.5mm; }
+  .note li:last-child { margin-bottom: 0; }
+
+  .concl {
+    background: #f4f6f9;
+    border: 0.5pt solid #e3e6ea;
+    border-left: 3pt solid #1a7f4b;
+    padding: 2.1mm 3mm;
+    line-height: 1.48;
+  }
+
+  .concl p { margin: 0 0 1.2mm 0; }
+  .concl p:last-child { margin-bottom: 0; }
+
+  .concl .warn { color: #b26a00; font-weight: 600; }
+
+  footer {
+    margin-top: 2.2mm;
+    padding-top: 1.2mm;
+    border-top: 0.5pt solid #e3e6ea;
+    font-size: 6.9pt;
+    color: #8b939d;
+    display: flex;
+    justify-content: space-between;
+  }
+
+  @media print {
+    html, body { background: #fff; }
+    .sheet {
+      width: auto;
+      min-height: 0;
+      margin: 0;
+      padding: 0;
+      box-shadow: none;
+    }
+    section, .fig, .tldr { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<div class="sheet">
+
+  <header>
+    <div>
+      <h1>聊天记录区（ChatView）技术说明</h1>
+      <p class="sub">自由代码猴 · 桌面端 &nbsp;|&nbsp; PyQt6 富文本单文档渲染方案</p>
+    </div>
+    <div class="meta">
+      <b>chat_view.py</b> 302 行<br>
+      <b>agent_bridge.py</b> 89 行<br>
+      <b>2026-12-11</b>
+    </div>
+  </header>
+
+  <div class="tldr">
+    <span class="lead">结论：</span>会话窗口不采用「一条消息一个控件」的列表方案，而是<strong>单个只读 QTextBrowser</strong> 逐条追加 HTML 片段；同时把每次追加记入一份 <code>entries</code> 记录，用于会话切换重放、换肤重放与落盘存档。<strong>一个视图、一份记录、一条事件链，三者严格同构。</strong>
+  </div>
+
+  <figure class="fig">
+    <svg viewBox="0 0 680 72" role="img" xmlns="http://www.w3.org/2000/svg" aria-label="事件从工作线程到视图的传递链路">
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+          <path d="M2 1L8 5L2 9" fill="none" stroke="#8b939d" stroke-width="1.4" stroke-linecap="round"/>
+        </marker>
+      </defs>
+
+      <g>
+        <rect x="10" y="6" width="118" height="42" rx="4" fill="#ffffff" stroke="#d3d8de" stroke-width=".7"/>
+        <text x="69" y="22" text-anchor="middle" font-family="Consolas,monospace" font-size="9.5" font-weight="600" fill="#1f2328">AgentRuntime</text>
+        <text x="69" y="37" text-anchor="middle" font-size="8" fill="#5b636d">工作线程 emit 事件</text>
+      </g>
+      <line x1="130" y1="27" x2="146" y2="27" stroke="#8b939d" stroke-width="1" marker-end="url(#ah)"/>
+
+      <g>
+        <rect x="148" y="6" width="118" height="42" rx="4" fill="#ffffff" stroke="#d3d8de" stroke-width=".7"/>
+        <text x="207" y="22" text-anchor="middle" font-family="Consolas,monospace" font-size="9.5" font-weight="600" fill="#1f2328">AgentBridge</text>
+        <text x="207" y="37" text-anchor="middle" font-size="8" fill="#5b636d">pyqtSignal 队列投递</text>
+      </g>
+      <line x1="268" y1="27" x2="284" y2="27" stroke="#8b939d" stroke-width="1" marker-end="url(#ah)"/>
+
+      <g>
+        <rect x="286" y="6" width="118" height="42" rx="4" fill="#ffffff" stroke="#d3d8de" stroke-width=".7"/>
+        <text x="345" y="22" text-anchor="middle" font-family="Consolas,monospace" font-size="9.5" font-weight="600" fill="#1f2328">_on_agent_event</text>
+        <text x="345" y="37" text-anchor="middle" font-size="8" fill="#5b636d">按 kind 分发</text>
+      </g>
+      <line x1="406" y1="27" x2="422" y2="27" stroke="#8b939d" stroke-width="1" marker-end="url(#ah)"/>
+
+      <g>
+        <rect x="424" y="6" width="118" height="42" rx="4" fill="#ffffff" stroke="#d3d8de" stroke-width=".7"/>
+        <text x="483" y="22" text-anchor="middle" font-family="Consolas,monospace" font-size="9.5" font-weight="600" fill="#1f2328">append_message</text>
+        <text x="483" y="37" text-anchor="middle" font-size="8" fill="#5b636d">拼 HTML 片段</text>
+      </g>
+      <line x1="544" y1="27" x2="560" y2="27" stroke="#8b939d" stroke-width="1" marker-end="url(#ah)"/>
+
+      <g>
+        <rect x="562" y="6" width="108" height="42" rx="4" fill="#e8f0fe" stroke="#2f6feb" stroke-width=".9"/>
+        <text x="616" y="22" text-anchor="middle" font-family="Consolas,monospace" font-size="9.5" font-weight="600" fill="#2359c9">QTextBrowser</text>
+        <text x="616" y="37" text-anchor="middle" font-size="8" fill="#2359c9">单一文档累积</text>
+      </g>
+
+      <text x="10" y="63" font-size="7.8" fill="#8b939d">同步旁路：每次 append 同时写入 self._entries（五种 kind），供 replay() 重放与 sessions.json 落盘</text>
+    </svg>
+    <figcaption>图 1&nbsp;&nbsp;事件通路。工作线程产出事件，经 Qt 信号跨线程队列回到主线程，仅主线程触碰文档。</figcaption>
+  </figure>
+
+  <section>
+    <h2><span class="num">01</span>四个职责分层</h2>
+    <div class="layers">
+      <div class="layer key">
+        <div class="name">ChatView<br>(QTextBrowser)</div>
+        <div class="desc"><b>视图层。</b>Qt 富文本只读浏览器，内容全部追加进同一个 <code>QTextDocument</code>。强制按宽度折行并禁用横向滚动条；空状态用 <code>placeholderText</code>，清空后 <code>toPlainText()</code> 仍为空。</div>
+      </div>
+      <div class="layer key">
+        <div class="name">self._entries</div>
+        <div class="desc"><b>记录层，唯一真源。</b>每次追加写一条元组，共五种 kind：<code>msg</code> / <code>sys</code> / <code>step</code> / <code>changes</code> / <code>div</code>。切会话、换肤、存档都从这份顺序记录出发。</div>
+      </div>
+      <div class="layer">
+        <div class="name">AgentBridge</div>
+        <div class="desc"><b>事件桥。</b><code>AgentEvent</code> 经 <code>pyqtSignal(object)</code> 队列投递回主线程。信号<strong>不可命名为 event</strong>：遮蔽 <code>QObject::event()</code> 后跨线程投递会抛 <code>native Qt signal is not callable</code> 并 abort 进程。</div>
+      </div>
+      <div class="layer">
+        <div class="name">SessionStore</div>
+        <div class="desc"><b>持久化。</b>会话跟着工作区走（<code>.free-code-monkey/sessions.json</code>），临时文件 + 原子替换；不可写则退回应用数据目录。<code>entries</code> 供界面重放，<code>messages</code> 供 agent 续上下文。</div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2><span class="num">02</span>事件到渲染的映射</h2>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:21mm">事件</th>
+          <th style="width:31mm">时机</th>
+          <th>渲染</th>
+          <th style="width:17mm">色调</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td class="k">STEP</td><td>新一轮推理开始</td><td><span class="mono">— 第 N 步 —</span> 步骤分隔行</td><td><span class="tag t-muted">muted</span></td></tr>
+        <tr><td class="k">THOUGHT</td><td>模型中间说明</td><td>无标题步骤行，正文即内容</td><td><span class="tag t-muted">muted</span></td></tr>
+        <tr><td class="k">TOOL_CALL</td><td>即将执行工具</td><td><span class="mono">▸ 工具名 + 参数摘要</span></td><td><span class="tag t-info">info</span></td></tr>
+        <tr><td class="k">TOOL_RESULT</td><td>工具执行完成</td><td><span class="mono">→</span> 成功 / <span class="mono">✗</span> 失败，等宽结果体（截断）</td><td><span class="tag t-ok">ok</span><span class="tag t-bad">bad</span></td></tr>
+        <tr><td class="k">DENIED</td><td>用户拒绝该调用</td><td><span class="mono">✗ 已拒绝 工具名</span></td><td><span class="tag t-bad">bad</span></td></tr>
+        <tr><td class="k">DONE</td><td>任务结束</td><td>助手消息气泡（唯一产生助手正文的入口）</td><td><span class="tag t-ok">ok</span></td></tr>
+        <tr><td class="k">ERROR</td><td>任务失败</td><td>斜体系统提示行</td><td><span class="tag t-bad">bad</span></td></tr>
+      </tbody>
+    </table>
+    <p style="margin:1.4mm 0 0;color:#5b636d;font-size:7.7pt;">
+      视觉分层是刻意的：<b>消息</b>用正文字号与行高，代表「结果」；<b>步骤</b>用 12px + 20px 左缩进 + 等宽输出，代表「过程」，扫一眼即可分辨。
+    </p>
+  </section>
+
+  <section>
+    <h2><span class="num">03</span>三个关键取舍</h2>
+    <div class="notes">
+      <div class="note">
+        <h3><span>a</span>受制于富文本引擎</h3>
+        <ul>
+          <li>不支持 <code>border-radius</code> / <code>border-left</code>：用户消息的「浅底 + 左强调条」用两格表格实现，条宽须写成 <code>td</code> 属性，写 CSS 会被按内容重分配。</li>
+          <li><code>&lt;hr&gt;</code> 被渲染成带上下边框的空 frame（双线），改用 1px 空段落；<code>QFont</code> 下发不到片段，等宽字体须内联字体栈。</li>
+        </ul>
+      </div>
+      <div class="note">
+        <h3><span>b</span>定位靠字符区间，不靠控件</h3>
+        <ul>
+          <li><code>_marks</code> 存标记名到 <code>(start, end)</code> 字符偏移；重放时序列归零，标记名可复现，切回会话后依然可用。</li>
+          <li>滚动用 <code>blockBoundingRect</code> 算文档坐标（<code>cursorRect</code> 会把视野外位置夹回视口）；高亮用 <code>ExtraSelection</code>，不污染存档。</li>
+        </ul>
+      </div>
+      <div class="note">
+        <h3><span>c</span>性能护栏写死在代码里</h3>
+        <ul>
+          <li>工具输出截断为 <b>8 行 × 180 列</b>并转义；本轮改动清单上限 <b>20 行</b>（<code>MAX_CHANGE_ROWS</code>）。</li>
+          <li><code>QTextBrowser</code> 无虚拟化，布局成本随文档线性增长，上述常量是防止长输出撑爆视图的第一道防线。</li>
+        </ul>
+      </div>
+      <div class="note">
+        <h3><span>d</span>换肤必须整段重放</h3>
+        <ul>
+          <li>颜色在拼 HTML 时已写死，样式表换肤对历史消息无效；主题变更时按 <code>entries</code> 重放并保留滚动位置。</li>
+          <li>这是「记录层作为唯一真源」的直接收益——没有它，换肤只能清空历史。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2><span class="num">04</span>结论与适用边界</h2>
+    <div class="concl">
+      <p><b>该方案在约 300 行内实现了</b>流式追加、会话重放、主题切换、消息定位跳转、长输出防护五项能力，不自绘控件、不引布局管理，维护成本低。</p>
+      <p><span class="warn">边界：</span>只适合「流式追加 + 整段重放」，<b>不支持单条消息原地更新</b>。若要做工具卡片状态流转（执行中 → 完成，原地变色而非新增一行）或消息折叠，须引入文档锚点或分块渲染，届时应当重新评估方案。</p>
+    </div>
+  </section>
+
+  <footer>
+    <span>自由代码猴 · 桌面端技术说明</span>
+    <span>ChatView / AgentBridge · 2026-12-11</span>
+  </footer>
+
+</div>
+</body>
+</html>
