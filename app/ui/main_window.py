@@ -52,6 +52,8 @@ from app.core import (
 )
 from app.mcp import McpClientManager, McpServerStore
 from app.mcp.tools import build_mcp_tools
+from app.rules import RuleRegistry
+from app.rules import parse_disabled as parse_disabled_rules
 from app.skills import SkillRegistry, parse_disabled, parse_granted
 from app.skills.loader import SKILLS_DIR_NAME
 from app.skills.permissions import SkillPolicy
@@ -67,6 +69,7 @@ from app.ui.export import (
     write_markdown,
 )
 from app.ui.icons import icon
+from app.ui.rules_watcher import RulesWatcher
 from app.ui.skills_watcher import SkillsWatcher
 from app.ui.sessions import (
     DEFAULT_TITLE,
@@ -148,6 +151,13 @@ class MainWindow(QMainWindow):
             user_dir=user_skills_dir,
             disabled=parse_disabled(settings.disabled_skills_json),
         )
+        # Rules：工作区 .free-code-monkey/rules/ 下的项目级规则（独立于
+        # sessions.json），每轮任务开始时整体注入 system prompt；停用名单记在
+        # QSettings 里，规则文件本身留在项目目录。
+        self._rules = RuleRegistry(
+            self._workspace_root,
+            disabled=parse_disabled_rules(settings.disabled_rules_json),
+        )
 
         self._chat_view = ChatView()
         # 权限档位不持久化：每次启动都从「默认权限」开始，避免完全访问被无声继承
@@ -175,6 +185,7 @@ class MainWindow(QMainWindow):
         self._start_mcp()
         self._setup_skills_watcher()
         self._sync_skills()
+        self._setup_rules_watcher()
 
     # ---- 构建 ----
     def _build_ui(self) -> None:
@@ -513,6 +524,13 @@ class MainWindow(QMainWindow):
         watcher = getattr(self, "_skills_watcher", None)
         if watcher is not None:
             watcher.set_dirs([self._skills.workspace_dir, self._skills.user_dir])
+        self._rules.refresh(
+            workspace_root=root,
+            disabled=parse_disabled_rules(self._settings.disabled_rules_json),
+        )
+        rules_watcher = getattr(self, "_rules_watcher", None)
+        if rules_watcher is not None:
+            rules_watcher.set_dirs([self._rules.workspace_dir])
         # 工作区一换就是另一组会话：本轮强制加载与会话级排除都不带过去
         self._session_excluded.clear()
         self._skills.set_session_excluded(())
@@ -528,6 +546,7 @@ class MainWindow(QMainWindow):
         # 只写在状态栏：对话区现在装的是这个工作区自己的会话，别往里塞无关记录
         self.statusBar().showMessage(
             f"工作区已切换到 {root} · Skills {len(self._skills.enabled)} 个可用"
+            f" · 规则 {len(self._rules.enabled)} 条启用"
         )
 
     # ---- Skills ----
@@ -537,6 +556,26 @@ class MainWindow(QMainWindow):
             [self._skills.workspace_dir, self._skills.user_dir], self
         )
         self._skills_watcher.changed.connect(self._on_skills_changed)
+
+    # ---- Rules ----
+    def _setup_rules_watcher(self) -> None:
+        """启动规则目录监听；watcher 会先建好规则目录，才能挂上监听路径。"""
+        self._rules_watcher = RulesWatcher([self._rules.workspace_dir], self)
+        self._rules_watcher.changed.connect(self._on_rules_changed)
+
+    @pyqtSlot()
+    def _on_rules_changed(self) -> None:
+        """规则目录变了就重扫；本轮提示词是提交时的快照，重扫只影响下一轮。"""
+        self._rules.refresh(
+            disabled=parse_disabled_rules(self._settings.disabled_rules_json)
+        )
+        if self._active_handles:
+            return
+        self.statusBar().showMessage(
+            f"项目规则：{len(self._rules.enabled)} 条启用"
+            + (f"，{len(self._rules.issues)} 项未能加载" if self._rules.issues else ""),
+            5000,
+        )
 
     def _sync_skills(self, announce: bool = True) -> None:
         """扫描/停用变化后同步右侧面板与输入框菜单。
@@ -1360,6 +1399,10 @@ class MainWindow(QMainWindow):
             )
         if policy.note:
             self._chat_view.append_system("Skills 权限：" + policy.note)
+        if self._rules.enabled:
+            self._chat_view.append_system(
+                "本轮已应用项目规则：" + "、".join(r.name for r in self._rules.enabled)
+            )
         # 立刻存档：标题跟着第一条消息定下来，任务中途崩掉也不至于丢掉提问
         self._save_active_session()
         self._files_changed = False
@@ -1395,6 +1438,7 @@ class MainWindow(QMainWindow):
             skill_catalog=self._skills.catalog_text(exclude=preloaded),
             selected_skill_bodies=bodies,
             skill_policy=policy,
+            project_rules=self._rules.rules_text(),
         )
         self._bridge = bridge
         self._runtime = runtime
@@ -1683,23 +1727,32 @@ class MainWindow(QMainWindow):
             self,
             registry=self._skills,
             initial_page=initial_page,
+            rules_registry=self._rules,
         )
         # 模态对话框有自己的事件循环，watcher 信号仍会投递：让设置页跟着目录
         # 变化刷新，同时保留用户尚未提交的勾选。
         self._skills_watcher.changed.connect(dialog.refresh_skills)
+        self._rules_watcher.changed.connect(dialog.refresh_rules)
         try:
             dialog.exec()
         finally:
-            try:
-                self._skills_watcher.changed.disconnect(dialog.refresh_skills)
-            except TypeError:
-                pass
+            for watcher, slot in (
+                (self._skills_watcher, dialog.refresh_skills),
+                (self._rules_watcher, dialog.refresh_rules),
+            ):
+                try:
+                    watcher.changed.disconnect(slot)
+                except TypeError:
+                    pass
         self._refresh_providers()
         # 启停状态或目录内容可能变了：同步一次，下一轮任务即用新清单
         self._skills.refresh(
             disabled=parse_disabled(self._settings.disabled_skills_json)
         )
         self._sync_skills()
+        self._rules.refresh(
+            disabled=parse_disabled_rules(self._settings.disabled_rules_json)
+        )
         # 先按现有状态刷新顶栏，再决定要不要重连：重连线程会清空状态表，
         # 反过来的顺序等于在别的线程改状态时去读它
         self._refresh_mcp_picker()

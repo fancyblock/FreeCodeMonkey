@@ -291,6 +291,7 @@ class AgentRuntime:
         skill_catalog: str = "",
         selected_skill_bodies: str = "",
         skill_policy: SkillPolicy | None = None,
+        project_rules: str = "",
     ) -> None:
         if mode not in PROMPTS:
             raise ValueError(f"未知的 agent 模式：{mode}，可选：{'、'.join(PROMPTS)}")
@@ -303,6 +304,9 @@ class AgentRuntime:
         # 提示词与旧版逐字一致。system 段不参与压缩，也不进 run() 返回的历史。
         self._skill_catalog = skill_catalog.strip()
         self._selected_skill_bodies = selected_skill_bodies.strip()
+        # 项目规则（.free-code-monkey/rules/ 下的启用项）由 RuleRegistry 拼好传入：
+        # 常驻 system prompt，不占工具表、不进会话历史。为空时提示词逐字不变。
+        self._project_rules = project_rules.strip()
         # 可变对象：use_skill 按需加载时会原地激活新 skill，后续步骤即时生效。
         # None 表示本轮没有任何 skill 权限约束，行为与一/二期完全一致。
         self._skill_policy = skill_policy
@@ -368,6 +372,9 @@ class AgentRuntime:
             root=self._workspace.root.as_posix(),
             platform=f"{platform.system()} {platform.release()} · Python {platform.python_version()}",
         )
+        if self._project_rules:
+            # 项目规则紧跟基础提示词：先立项目约定，再给按需加载的 skill 清单
+            system_text = f"{system_text.rstrip()}\n\n{self._project_rules}"
         if self._skill_catalog:
             system_text = f"{system_text.rstrip()}\n\n{self._skill_catalog}"
         if self._selected_skill_bodies:

@@ -54,13 +54,14 @@ class McpSettingsTest(unittest.TestCase):
     def _dialog(self) -> SettingsDialog:
         return SettingsDialog(ProviderManager(self.settings), self.mcp, self.settings)
 
-    def test_has_four_tabs(self) -> None:
+    def test_has_five_tabs(self) -> None:
         dialog = self._dialog()
-        self.assertEqual(dialog._tabs.count(), 4)
+        self.assertEqual(dialog._tabs.count(), 5)
         self.assertEqual(dialog._tabs.tabText(0), "LLM Provider")
         self.assertEqual(dialog._tabs.tabText(1), "MCP Server")
         self.assertEqual(dialog._tabs.tabText(2), "Skills")
-        self.assertEqual(dialog._tabs.tabText(3), "外观")
+        self.assertEqual(dialog._tabs.tabText(3), "规则")
+        self.assertEqual(dialog._tabs.tabText(4), "外观")
         dialog.close()
 
     def test_theme_preview_commit_and_cancel(self) -> None:

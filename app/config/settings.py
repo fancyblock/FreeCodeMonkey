@@ -80,6 +80,20 @@ class Settings:
     def granted_skills_json(self, value: str) -> None:
         self._q.setValue("skills/granted_json", value)
 
+    # ---- 项目规则 ----
+    @property
+    def disabled_rules_json(self) -> str:
+        """停用的项目规则名列表（JSON 字符串），形如 ["legacy"]。
+
+        规则文件本身在工作区 ``.free-code-monkey/rules/`` 里，这里只记用户
+        在本机停用了哪些；停用不改动规则文件。
+        """
+        return self._q.value("rules/disabled_json", "[]", str)
+
+    @disabled_rules_json.setter
+    def disabled_rules_json(self, value: str) -> None:
+        self._q.setValue("rules/disabled_json", value)
+
     # ---- Agent 工作区 ----
     @property
     def workspace_root(self) -> str:

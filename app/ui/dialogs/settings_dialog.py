@@ -1,7 +1,8 @@
-"""设置对话框：管理 LLM Provider、MCP Server 与 Skills。
+"""设置对话框：管理 LLM Provider、MCP Server、Skills 与项目规则。
 
-三个页签互不影响：Provider 页在「完成」时保存当前表单，
-MCP 页在「完成」时整体校验并落盘，Skills 页在「完成」时保存启用状态。
+五个页签互不影响：Provider 页在「完成」时保存当前表单，
+MCP 页在「完成」时整体校验并落盘，Skills 页在「完成」时保存启用状态，
+规则页在「完成」时保存停用名单（规则文件本身由页内按钮即时读写）。
 任一侧校验失败都不关闭窗口。
 """
 
@@ -36,8 +37,10 @@ from app.core import (
     supports_model_list,
 )
 from app.mcp import McpClientManager
+from app.rules import RuleRegistry
 from app.skills import SkillRegistry
 from app.ui.dialogs.mcp_page import McpPage
+from app.ui.dialogs.rules_page import RulesPage, rules_registry_for
 from app.ui.dialogs.skills_page import SkillsPage, registry_for
 from app.ui.theme import apply_theme_mode, set_state
 from app.workers import run_in_thread
@@ -54,12 +57,14 @@ class SettingsDialog(QDialog):
         parent: QWidget | None = None,
         registry: SkillRegistry | None = None,
         initial_page: str = "",
+        rules_registry: RuleRegistry | None = None,
     ) -> None:
         super().__init__(parent)
         self._manager = manager
         self._mcp_manager = mcp_manager
         self._settings = settings
         self._registry = registry or registry_for(settings)
+        self._rules_registry = rules_registry or rules_registry_for(settings)
         self._initial_page = initial_page
         self._initial_theme_mode = settings.theme_mode
         self._field_edits: dict[str, QLineEdit] = {}
@@ -84,9 +89,13 @@ class SettingsDialog(QDialog):
         self._tabs.addTab(self._mcp_page, "MCP Server")
         self._skills_page = SkillsPage(self._settings, self._registry, self)
         self._tabs.addTab(self._skills_page, "Skills")
+        self._rules_page = RulesPage(self._settings, self._rules_registry, self)
+        self._tabs.addTab(self._rules_page, "规则")
         self._tabs.addTab(self._build_appearance_page(), "外观")
         # 顶栏的 MCP 下拉可以直接落到 MCP 页，省得自己再点一次页签
-        index = {"provider": 0, "mcp": 1, "skills": 2}.get(self._initial_page)
+        index = {"provider": 0, "mcp": 1, "skills": 2, "rules": 3}.get(
+            self._initial_page
+        )
         if index:
             self._tabs.setCurrentIndex(index)
 
@@ -413,6 +422,10 @@ class SettingsDialog(QDialog):
         """Skills 目录热更新时同步列表，保留用户尚未提交的勾选。"""
         self._skills_page.reload()
 
+    def refresh_rules(self) -> None:
+        """规则目录热更新时同步列表，保留未提交的勾选与编辑器里的未保存内容。"""
+        self._rules_page.reload()
+
     def accept(self) -> None:
         """保存各页签的内容；任一侧校验失败就留在对话框里。"""
         error = self._mcp_page.commit()
@@ -425,6 +438,12 @@ class SettingsDialog(QDialog):
         if error:
             self._tabs.setCurrentWidget(self._skills_page)
             self._skills_page.show_error(f"请先修正：{error}")
+            return
+
+        error = self._rules_page.commit()
+        if error:
+            self._tabs.setCurrentWidget(self._rules_page)
+            self._rules_page.show_error(f"请先修正：{error}")
             return
 
         if self._editing_id:

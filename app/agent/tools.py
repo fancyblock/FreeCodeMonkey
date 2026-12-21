@@ -400,7 +400,7 @@ class Workspace:
         # 该目录也不参与改动快照，放任写入会变成「改了却看不见」。
         if self._is_app_data(path):
             raise ToolError(
-                f"{STORE_DIR_NAME}/ 是应用数据目录（会话与 skill），不能用 edit_file 修改。"
+                f"{STORE_DIR_NAME}/ 是应用数据目录（会话、skill 与规则），不能用 edit_file 修改。"
                 "要调整 skill 请在「编辑 → 设置 → Skills」里操作或直接在编辑器中改文件。"
             )
 
