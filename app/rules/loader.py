@@ -1,7 +1,8 @@
-"""项目级规则（rules）的发现与解析。
+"""规则（rules）的发现与解析：项目级 + 用户级全局。
 
-一条规则是工作区 ``.free-code-monkey/rules/`` 下的一个独立 Markdown 文件，
-与 ``sessions.json`` 分开存放、互不影响：文件名（去掉 ``.md``）就是规则名，
+一条规则就是一个独立的 Markdown 文件，与 ``sessions.json`` 分开存放、互不影响：
+项目级规则在工作区 ``.free-code-monkey/rules/`` 下，随项目走；全局规则在用户级
+应用数据目录的 ``rules/`` 下，对所有工作区生效。文件名（去掉 ``.md``）就是规则名，
 正文可选带一段 YAML frontmatter（只认 ``description`` 这类标量）用于界面提示。
 启用状态不写进文件，由 ``RuleRegistry`` 按用户配置的停用名单过滤。
 
@@ -11,13 +12,17 @@
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from app.constants import STORE_DIR_NAME
+from app.constants import APP_NAME, APP_ORG, STORE_DIR_NAME
 
 RULES_DIR_NAME = "rules"
+SCOPE_PROJECT = "project"
+SCOPE_USER = "user"
+SCOPES = (SCOPE_PROJECT, SCOPE_USER)
 RULE_SUFFIX = ".md"
 MAX_RULE_CHARS = 8_000        # 单条正文上限，超出截断并明确告知模型
 MAX_RULES_CHARS = 24_000      # 全部启用规则拼进 system prompt 的总上限
@@ -42,6 +47,7 @@ class RuleIssue:
 
     path: Path
     reason: str
+    scope: str = SCOPE_PROJECT
 
 
 @dataclass(frozen=True)
@@ -53,11 +59,24 @@ class Rule:
     body: str
     path: Path
     truncated: bool = False
+    scope: str = SCOPE_PROJECT
 
 
 def workspace_rules_dir(root: Path | str) -> Path:
     """工作区级规则目录：``<root>/.free-code-monkey/rules``（与会话文件分开）。"""
     return Path(root) / STORE_DIR_NAME / RULES_DIR_NAME
+
+
+def default_user_rules_dir() -> Path:
+    """用户级全局规则目录（纯 Python 版，与 QStandardPaths.AppDataLocation 对齐）。
+
+    UI 层应显式传入用 ``QStandardPaths`` 算出的目录；这个函数给无 Qt 的调用方
+    与测试一个一致的默认值。
+    """
+    if os.name == "nt":
+        base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
+        return base / APP_ORG / APP_NAME / RULES_DIR_NAME
+    return Path.home() / ".config" / APP_NAME / RULES_DIR_NAME
 
 
 def validate_rule_name(name: str) -> str:
@@ -108,7 +127,7 @@ def parse_rule_text(text: str) -> tuple[dict[str, str], str]:
     return meta, "\n".join(lines[end + 1:]).strip()
 
 
-def load_rule(path: Path) -> Rule:
+def load_rule(path: Path, scope: str = SCOPE_PROJECT) -> Rule:
     """解析一个规则文件；任何结构问题都抛 RuleParseError。"""
     try:
         raw = path.read_text(encoding="utf-8-sig")
@@ -133,10 +152,13 @@ def load_rule(path: Path) -> Rule:
         body=body,
         path=path.resolve(),
         truncated=truncated,
+        scope=scope,
     )
 
 
-def discover_rules(base: Path) -> tuple[list[Rule], list[RuleIssue]]:
+def discover_rules(
+    base: Path, scope: str = SCOPE_PROJECT
+) -> tuple[list[Rule], list[RuleIssue]]:
     """扫描规则目录下的 ``*.md`` 文件。目录不存在是正常情况，不创建、不报错。"""
     rules: list[Rule] = []
     issues: list[RuleIssue] = []
@@ -148,9 +170,11 @@ def discover_rules(base: Path) -> tuple[list[Rule], list[RuleIssue]]:
         if path.suffix.lower() != RULE_SUFFIX:
             continue
         try:
-            rules.append(load_rule(path))
+            rules.append(load_rule(path, scope=scope))
         except RuleParseError as exc:
-            issues.append(RuleIssue(path=path, reason=str(exc)))
+            issues.append(RuleIssue(path=path, reason=str(exc), scope=scope))
         except OSError as exc:  # 权限 / 坏链接：单个文件失败不影响整批
-            issues.append(RuleIssue(path=path, reason=f"读取失败：{exc}"))
+            issues.append(
+                RuleIssue(path=path, reason=f"读取失败：{exc}", scope=scope)
+            )
     return rules, issues

@@ -37,11 +37,13 @@
   在「编辑 → 设置 → Skills」启停、预览、重新扫描，开启关键词自动预选，并可对单个
   skill 授权 `allowed-tools` 预豁免审批；技能包 `scripts/` 下的脚本可由
   `run_skill_script` 执行，每次都需单独确认。
-- **项目规则（Rules）**：在工作区 `.free-code-monkey/rules/` 下放独立的 `*.md` 文件
-  （与 `sessions.json` 分开），每条规则一份，文件名就是规则名，正文可选带 `description`
-  的 frontmatter。启用的规则在每轮任务开始时作为「项目规则」整段注入 system prompt
-  （Plan 与 Build 都生效），不占工具表、不进会话历史。在「编辑 → 设置 → 规则」里
-  管理：列表勾选启用 / 停用，「新建 / 保存 / 删除」直接读写规则文件，修改后下一轮任务生效。
+- **规则（Rules，项目级 + 全局）**：在工作区 `.free-code-monkey/rules/` 下放独立的 `*.md` 文件
+  （与 `sessions.json` 分开）是项目级规则，每条规则一份，文件名就是规则名，正文可选带
+  `description` 的 frontmatter；用户级应用数据目录的 `rules/` 下放的是**全局规则**，对所有
+  工作区生效。同名时项目级覆盖全局。启用的规则在每轮任务开始时注入 system prompt
+  （先「项目规则」、后「全局规则」，Plan 与 Build 都生效），不占工具表、不进会话历史。
+  在「编辑 → 设置 → 规则」里管理：顶部「范围」切换项目级 / 全局，列表勾选启用 / 停用，
+  「新建 / 保存 / 删除」直接读写规则文件，修改后下一轮任务生效。
 - 每次工具调用都以步骤行形式出现在对话区，你能看清它在做什么。
 - **本轮文件修改**：这一轮改过文件（`edit_file` 写入、或 `run_command` 生成/删除的），
   结束时会在对话最后列出清单：新建 / 修改 / 删除的路径与行数变化。整轮没动过文件就不显示。
@@ -102,10 +104,10 @@ app/
 │   ├── scripts.py               脚本发现、固定解释器映射与受限执行
 │   ├── tools.py                 use_skill / read_skill_file / run_skill_script
 │   └── registry.py              双层合并、同名覆盖、禁用、会话级可用过滤与预选
-├── rules/                       ★ 项目级规则（与界面无关）
+├── rules/                       ★ 规则（项目级 + 全局，与界面无关）
 │   ├── loader.py                规则目录约定、名称校验、frontmatter / 正文解析与上限
 │   ├── store.py                 新建 / 保存 / 删除规则文件（校验后写入规则目录）
-│   └── registry.py              扫描、停用过滤与 system prompt「项目规则」段落
+│   └── registry.py              双层扫描、同名覆盖、停用过滤与「项目规则 / 全局规则」段落
 ├── agent/                       ★ 编程智能体（不依赖 Qt，可无界面运行）
 │   ├── events.py                事件定义（步骤/工具/结果/结束）
 │   ├── approval.py              审批协议 + 测试用放行/拒绝通道
@@ -120,7 +122,7 @@ app/
     ├── main_window.py           装配：工作区 + Provider + 事件渲染
     ├── agent_bridge.py          跨线程审批通道（工作线程 ↔ 界面线程）
     ├── skills_watcher.py        Skills 目录监听：防抖、重挂路径、切换工作区
-    ├── rules_watcher.py         项目规则目录监听：扁平 *.md 文件，防抖与重挂路径
+    ├── rules_watcher.py         规则目录监听（项目级 + 全局）：扁平 *.md 文件，防抖与重挂路径
     ├── theme.py                 ★ 样式层：语义色令牌 + 字体 + 全局 QSS
     ├── icons.py                 内联 SVG 图标（颜色跟随令牌，无需资源文件）
     ├── branding.py              应用图标（窗口 / 任务栏）
@@ -502,7 +504,7 @@ MCP stdio server、skill 脚本会各自闪一个黑框）。退出码非 0 时 
 .venv\Scripts\python.exe tests\test_skills_stage3_runtime.py # 三期循环：预授权、运行时拦截、Plan 只读、脚本审批
 .venv\Scripts\python.exe tests\test_skills_stage3_ui.py # 三期界面：授权落盘、审批卡与通道禁用 remember
 .venv\Scripts\python.exe tests\test_skills_session_panel.py # 右侧面板：会话级勾选、提交链路过滤与会话隔离
-.venv\Scripts\python.exe tests\test_rules.py          # 项目规则：发现解析、读写、注入、设置页与窗口接线
+.venv\Scripts\python.exe tests\test_rules.py          # 规则（项目级 + 全局）：发现解析、读写、覆盖、注入、设置页与窗口接线
 ```
 
 `test_ui_run.py` 里唯一被替换的是模型，线程、跨线程信号、确认卡交互、事件渲染都是真的。
@@ -534,12 +536,15 @@ MCP stdio server、skill 脚本会各自闪一个黑框）。退出码非 0 时 
   要团队共享需在目标项目的 `.gitignore` 里把 `.free-code-monkey/` 改成
   `.free-code-monkey/*`，再加 `!.free-code-monkey/skills/` 与
   `!.free-code-monkey/skills/**` 两条例外。
-- 项目规则同样放在 `.free-code-monkey/rules/`，默认也被 `.gitignore` 忽略，团队共享
+- 项目规则放在 `.free-code-monkey/rules/`，默认也被 `.gitignore` 忽略，团队共享
   需按上面的方式加 `!.free-code-monkey/rules/` 与 `!.free-code-monkey/rules/**` 例外。
-  停用名单记在本机 QSettings（`rules/disabled_json`），不写进规则文件，换机器不同步。
-  启用规则全部是「总是」模式，没有按路径匹配或 `@` 手动引用：总条数上限 50、总长上限
-  24k 字符、单条正文上限 8k 字符，超出部分不加载并在段落末尾注明；规则只在每轮任务
-  开始时注入，改完对下一轮生效，正在跑的轮次不受影响。
+  全局规则放在用户级应用数据目录的 `rules/`（Windows：`%APPDATA%\FreeCodeMonkey\FreeCodeMonkey\rules\`，
+  Linux：`~/.config/FreeCodeMonkey/rules/`），对所有工作区生效，不进任何仓库；同名时项目规则覆盖全局规则（被覆盖的全局规则不加载，设置页标出）。
+  停用名单按规则名记在本机 QSettings（`rules/disabled_json`），项目级与全局共用，
+  不写进规则文件，换机器不同步。启用规则全部是「总是」模式，没有按路径匹配或
+  `@` 手动引用：两层合计总条数上限 50、总长上限 24k 字符、单条正文上限 8k 字符，
+  超出部分不加载并在段落末尾注明；规则只在每轮任务开始时注入，改完对下一轮生效，
+  正在跑的轮次不受影响。
 - MCP 支持 stdio 与 Streamable HTTP 两种传输。HTTP 分支只面向无鉴权端点：不发送
   自定义请求头，也没有 OAuth 授权流程，需要令牌的托管服务用不了。装 `mcp` 依赖时
   如果本机 pip 源没同步到该包，需要临时指定官方源：

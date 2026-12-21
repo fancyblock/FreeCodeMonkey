@@ -52,7 +52,12 @@ from app.core import (
 )
 from app.mcp import McpClientManager, McpServerStore
 from app.mcp.tools import build_mcp_tools
-from app.rules import RuleRegistry
+from app.rules import (
+    RULES_DIR_NAME,
+    SCOPE_PROJECT,
+    SCOPE_USER,
+    RuleRegistry,
+)
 from app.rules import parse_disabled as parse_disabled_rules
 from app.skills import SkillRegistry, parse_disabled, parse_granted
 from app.skills.loader import SKILLS_DIR_NAME
@@ -151,11 +156,16 @@ class MainWindow(QMainWindow):
             user_dir=user_skills_dir,
             disabled=parse_disabled(settings.disabled_skills_json),
         )
-        # Rules：工作区 .free-code-monkey/rules/ 下的项目级规则（独立于
-        # sessions.json），每轮任务开始时整体注入 system prompt；停用名单记在
-        # QSettings 里，规则文件本身留在项目目录。
+        # Rules：项目级在 工作区 .free-code-monkey/rules/（独立于 sessions.json），
+        # 全局规则在用户级 AppDataLocation/rules/ 下（与会话/技能同口径）；每轮任务
+        # 开始时整体注入 system prompt。停用名单记在 QSettings 里，规则文件本身
+        # 留在各自的目录。
+        user_rules_dir = Path(
+            QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
+        ) / RULES_DIR_NAME
         self._rules = RuleRegistry(
             self._workspace_root,
+            user_dir=user_rules_dir,
             disabled=parse_disabled_rules(settings.disabled_rules_json),
         )
 
@@ -530,7 +540,7 @@ class MainWindow(QMainWindow):
         )
         rules_watcher = getattr(self, "_rules_watcher", None)
         if rules_watcher is not None:
-            rules_watcher.set_dirs([self._rules.workspace_dir])
+            rules_watcher.set_dirs([self._rules.workspace_dir, self._rules.user_dir])
         # 工作区一换就是另一组会话：本轮强制加载与会话级排除都不带过去
         self._session_excluded.clear()
         self._skills.set_session_excluded(())
@@ -559,8 +569,10 @@ class MainWindow(QMainWindow):
 
     # ---- Rules ----
     def _setup_rules_watcher(self) -> None:
-        """启动规则目录监听；watcher 会先建好规则目录，才能挂上监听路径。"""
-        self._rules_watcher = RulesWatcher([self._rules.workspace_dir], self)
+        """启动规则目录监听；watcher 会先建好两层规则目录，才能挂上监听路径。"""
+        self._rules_watcher = RulesWatcher(
+            [self._rules.workspace_dir, self._rules.user_dir], self
+        )
         self._rules_watcher.changed.connect(self._on_rules_changed)
 
     @pyqtSlot()
@@ -572,7 +584,7 @@ class MainWindow(QMainWindow):
         if self._active_handles:
             return
         self.statusBar().showMessage(
-            f"项目规则：{len(self._rules.enabled)} 条启用"
+            f"规则：{len(self._rules.enabled)} 条启用"
             + (f"，{len(self._rules.issues)} 项未能加载" if self._rules.issues else ""),
             5000,
         )
@@ -1400,9 +1412,18 @@ class MainWindow(QMainWindow):
         if policy.note:
             self._chat_view.append_system("Skills 权限：" + policy.note)
         if self._rules.enabled:
-            self._chat_view.append_system(
-                "本轮已应用项目规则：" + "、".join(r.name for r in self._rules.enabled)
-            )
+            project_names = [
+                r.name for r in self._rules.enabled if r.scope == SCOPE_PROJECT
+            ]
+            user_names = [
+                r.name for r in self._rules.enabled if r.scope == SCOPE_USER
+            ]
+            parts = []
+            if project_names:
+                parts.append("项目规则：" + "、".join(project_names))
+            if user_names:
+                parts.append("全局规则：" + "、".join(user_names))
+            self._chat_view.append_system("本轮已应用" + "；".join(parts))
         # 立刻存档：标题跟着第一条消息定下来，任务中途崩掉也不至于丢掉提问
         self._save_active_session()
         self._files_changed = False

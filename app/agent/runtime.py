@@ -304,7 +304,7 @@ class AgentRuntime:
         # 提示词与旧版逐字一致。system 段不参与压缩，也不进 run() 返回的历史。
         self._skill_catalog = skill_catalog.strip()
         self._selected_skill_bodies = selected_skill_bodies.strip()
-        # 项目规则（.free-code-monkey/rules/ 下的启用项）由 RuleRegistry 拼好传入：
+        # 规则（项目级 + 用户级全局，启用项）由 RuleRegistry 拼好传入：
         # 常驻 system prompt，不占工具表、不进会话历史。为空时提示词逐字不变。
         self._project_rules = project_rules.strip()
         # 可变对象：use_skill 按需加载时会原地激活新 skill，后续步骤即时生效。

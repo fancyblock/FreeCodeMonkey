@@ -1,4 +1,4 @@
-"""项目级规则（rules）：文件发现与解析、文件读写、system prompt 注入、设置页与主窗口接线。
+"""规则（rules）：项目级 + 全局的发现解析、读写、注入、设置页与主窗口接线。
 
 offscreen 运行，不需要显示器或模型（运行时用假模型）：
 .venv\\Scripts\\python.exe tests\\test_rules.py
@@ -29,12 +29,18 @@ from app.config import Settings
 from app.core import ProviderConfig, ProviderManager, ProviderStore
 from app.mcp import McpClientManager
 from app.rules import (
+    GLOBAL_RULES_HEADER,
     MAX_RULE_CHARS,
+    MAX_RULES,
+    RULES_DIR_NAME,
+    SCOPE_PROJECT,
+    SCOPE_USER,
     RuleNameError,
     RuleParseError,
     RuleRegistry,
     RuleStoreError,
     create_rule,
+    default_user_rules_dir,
     delete_rule,
     discover_rules,
     dump_disabled,
@@ -53,12 +59,19 @@ from app.ui.sessions import workspace_store_path
 from store_support import workspace_store_factory
 
 
-def write_rule(root: Path, name: str, text: str) -> Path:
-    base = workspace_rules_dir(root)
-    base.mkdir(parents=True, exist_ok=True)
-    path = base / f"{name}.md"
+def write_rule_file(directory: Path, name: str, text: str) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{name}.md"
     path.write_text(text, encoding="utf-8")
     return path
+
+
+def write_rule(root: Path, name: str, text: str) -> Path:
+    return write_rule_file(workspace_rules_dir(root), name, text)
+
+
+def write_user_rule(user_dir: Path, name: str, text: str) -> Path:
+    return write_rule_file(user_dir, name, text)
 
 
 class ScriptedChatModel(BaseChatModel):
@@ -168,6 +181,29 @@ class RuleLoaderTest(unittest.TestCase):
             self.root / ".free-code-monkey" / "rules",
         )
 
+    def test_discover_rules_marks_scope(self) -> None:
+        user_rules = Path(self._tmp.name) / "user-rules"
+        write_user_rule(user_rules, "global-style", "# 全局\n\n个人规范\n")
+        write_user_rule(user_rules, "broken", "---\ndescription: x\n")
+        rules, issues = discover_rules(user_rules, SCOPE_USER)
+        self.assertEqual([r.name for r in rules], ["global-style"])
+        self.assertEqual(rules[0].scope, SCOPE_USER)
+        self.assertEqual([i.scope for i in issues], [SCOPE_USER])
+
+        project_rules, _ = discover_rules(self.rules_dir)
+        self.assertEqual(project_rules, [])
+
+    def test_default_user_rules_dir_is_app_data_rules(self) -> None:
+        path = default_user_rules_dir()
+        self.assertEqual(path.name, RULES_DIR_NAME)
+        self.assertIn("FreeCodeMonkey", str(path))
+        if os.name == "nt":
+            with patch.dict(os.environ, {"APPDATA": str(self.root)}):
+                self.assertEqual(
+                    default_user_rules_dir(),
+                    self.root / "FreeCodeMonkey" / "FreeCodeMonkey" / RULES_DIR_NAME,
+                )
+
 
 class RuleStoreTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -194,7 +230,7 @@ class RuleStoreTest(unittest.TestCase):
         self.assertEqual(rule.description, "新版")
         self.assertIn("用 2 空格", rule.body)
 
-        registry = RuleRegistry(self.root)
+        registry = RuleRegistry(self.root, user_dir=self.root.parent / "user-rules")
         self.assertEqual([r.name for r in registry.enabled], ["style"])
         delete_rule(self.rules_dir, "style")
         self.assertFalse(path.exists())
@@ -235,6 +271,7 @@ class RuleRegistryTest(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name) / "workspace"
         self.root.mkdir()
+        self.user_dir = Path(self._tmp.name) / "user-rules"
         write_rule(self.root, "alpha", "# Alpha\n\n第一条约定\n")
         write_rule(self.root, "beta", "# Beta\n\n第二条约定\n")
         write_rule(self.root, "gamma", "# Gamma\n\n第三条约定\n")
@@ -242,27 +279,34 @@ class RuleRegistryTest(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
+    def _registry(self, **kwargs) -> RuleRegistry:
+        kwargs.setdefault("user_dir", self.user_dir)
+        return RuleRegistry(self.root, **kwargs)
+
     def test_rules_text_injects_enabled_rules_in_order(self) -> None:
-        registry = RuleRegistry(self.root)
+        registry = self._registry()
         text = registry.rules_text()
         self.assertTrue(text.startswith("# 项目规则"))
         self.assertIn(".free-code-monkey/rules/", text)
+        self.assertNotIn(GLOBAL_RULES_HEADER, text)
         self.assertLess(text.index("## alpha"), text.index("## beta"))
         self.assertLess(text.index("## beta"), text.index("## gamma"))
         self.assertIn("第一条约定", text)
 
-        registry = RuleRegistry(self.root, disabled={"beta"})
+        registry = self._registry(disabled={"beta"})
         text = registry.rules_text()
         self.assertNotIn("## beta", text)
         self.assertIn("## alpha", text)
         self.assertIn("## gamma", text)
 
-        self.assertEqual(RuleRegistry(self.root, disabled={"alpha", "beta", "gamma"}).rules_text(), "")
+        self.assertEqual(
+            self._registry(disabled={"alpha", "beta", "gamma"}).rules_text(), ""
+        )
 
     def test_rules_text_respects_total_budget_and_rule_count(self) -> None:
         for index in range(5):
             write_rule(self.root, f"big-{index}", "x" * 7_000)
-        registry = RuleRegistry(self.root)
+        registry = self._registry()
         # alpha/beta/gamma 在前，接着 big-0..：总长超过 24k 后不再加载
         text = registry.rules_text()
         self.assertIn("## big-0", text)
@@ -277,7 +321,7 @@ class RuleRegistryTest(unittest.TestCase):
         self.assertIn("另有 6 条", limited)
 
     def test_refresh_switches_workspace_and_disabled(self) -> None:
-        registry = RuleRegistry(self.root)
+        registry = self._registry()
         other = Path(self._tmp.name) / "other"
         other.mkdir()
         write_rule(other, "other-rule", "# 其他\n\n别处约定\n")
@@ -287,6 +331,87 @@ class RuleRegistryTest(unittest.TestCase):
         registry.refresh(disabled={"other-rule"})
         self.assertEqual(registry.enabled, [])
         self.assertEqual(registry.rules_text(), "")
+
+    def test_global_rules_are_appended_after_project_rules(self) -> None:
+        write_user_rule(
+            self.user_dir, "global-one", "---\ndescription: 全局偏好\n---\n\n个人全局约定\n"
+        )
+        registry = self._registry()
+        self.assertEqual(registry.user_dir, self.user_dir)
+        names = [r.name for r in registry.rules]
+        self.assertEqual(names, ["alpha", "beta", "gamma", "global-one"])
+        self.assertEqual(registry.get("global-one").scope, SCOPE_USER)
+        self.assertEqual(registry.get("alpha").scope, SCOPE_PROJECT)
+        text = registry.rules_text()
+        self.assertLess(text.index("# 项目规则"), text.index("# 全局规则"))
+        self.assertIn("个人全局约定", text)
+        self.assertIn("对所有工作区生效", text)
+        self.assertEqual(
+            [r.name for r in registry.rules_for(SCOPE_USER)], ["global-one"]
+        )
+
+    def test_only_global_rules_produces_global_section_only(self) -> None:
+        empty_root = Path(self._tmp.name) / "empty"
+        empty_root.mkdir()
+        write_user_rule(self.user_dir, "global-one", "# 全局\n\n只有全局规则\n")
+        registry = RuleRegistry(empty_root, user_dir=self.user_dir)
+        text = registry.rules_text()
+        self.assertTrue(text.startswith("# 全局规则"))
+        self.assertNotIn("# 项目规则", text)
+        self.assertIn("只有全局规则", text)
+        self.assertEqual(registry.workspace_dir, workspace_rules_dir(empty_root))
+
+    def test_project_rule_shadows_same_name_global_rule(self) -> None:
+        write_user_rule(self.user_dir, "alpha", "# Alpha 全局\n\n全局版内容\n")
+        write_user_rule(self.user_dir, "global-only", "# 全局\n\n全局独有\n")
+        registry = self._registry(disabled=set())
+        self.assertEqual(registry.overridden, ["alpha"])
+        self.assertIn("第一条约定", registry.get("alpha").body)
+        self.assertNotIn("全局版内容", registry.get("alpha").body)
+        self.assertNotIn("全局版内容", registry.rules_text())
+        self.assertIn("全局独有", registry.rules_text())
+        # 全局目录里原文件还在、仍可在全局范围列表里看到
+        self.assertEqual(
+            [r.name for r in registry.rules_for(SCOPE_USER)], ["alpha", "global-only"]
+        )
+        self.assertEqual([r.name for r in registry.rules], ["alpha", "beta", "gamma", "global-only"])
+
+    def test_disabled_global_rule_is_filtered(self) -> None:
+        write_user_rule(self.user_dir, "global-one", "# 全局\n\n全局约定\n")
+        registry = self._registry(disabled={"global-one"})
+        self.assertNotIn("# 全局规则", registry.rules_text())
+        self.assertEqual([r.name for r in registry.enabled], ["alpha", "beta", "gamma"])
+        # 停用名单按名字生效，文件仍然在全局目录里
+        self.assertTrue((self.user_dir / "global-one.md").is_file())
+
+    def test_budget_and_count_span_both_scopes(self) -> None:
+        write_user_rule(self.user_dir, "global-one", "# 全局\n\n全局约定\n")
+        registry = self._registry()
+        with patch("app.rules.registry.MAX_RULES", 3):
+            text = registry.rules_text()
+        # 项目 3 条已占满 3 条上限，全局规则不再加载
+        self.assertEqual(text.count("\n## "), 3)
+        self.assertNotIn("# 全局规则", text)
+        self.assertIn("另有 1 条", text)
+
+        with patch("app.rules.registry.MAX_RULES_CHARS", 1_200):
+            write_user_rule(self.user_dir, "big-global", "y" * 1_500)
+            registry.refresh()
+            text = registry.rules_text()
+            self.assertNotIn("## big-global", text)
+            self.assertIn("未加载", text)
+
+    def test_refresh_switches_user_dir(self) -> None:
+        write_user_rule(self.user_dir, "global-old", "# 旧全局\n\n旧内容\n")
+        other_user = Path(self._tmp.name) / "other-user-rules"
+        write_user_rule(other_user, "global-new", "# 新全局\n\n新内容\n")
+        registry = self._registry()
+        self.assertIn("旧内容", registry.rules_text())
+        registry.refresh(user_dir=other_user, disabled=set())
+        self.assertEqual(registry.user_dir, other_user)
+        self.assertIn("新内容", registry.rules_text())
+        self.assertNotIn("旧内容", registry.rules_text())
+        self.assertEqual(registry.overridden, [])
 
     def test_parse_and_dump_disabled(self) -> None:
         self.assertEqual(parse_disabled(dump_disabled({"a", "b"})), {"a", "b"})
@@ -300,8 +425,9 @@ class RuleRuntimeTest(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name) / "workspace"
         self.root.mkdir()
+        self.user_dir = Path(self._tmp.name) / "user-rules"
         write_rule(self.root, "style", "# 规范\n\n缩进用 4 个空格\n")
-        self.registry = RuleRegistry(self.root)
+        self.registry = RuleRegistry(self.root, user_dir=self.user_dir)
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
@@ -347,6 +473,25 @@ class RuleRuntimeTest(unittest.TestCase):
         self.assertIn("以下规则来自项目目录", system_text)
         self.assertIn("缩进用 4 个空格", system_text)
 
+    def test_runtime_injects_global_rules_after_project_rules(self) -> None:
+        write_user_rule(self.user_dir, "personal", "# 个人\n\n回答用中文并给验证命令\n")
+        registry = RuleRegistry(self.root, user_dir=self.user_dir)
+        model = ScriptedChatModel(responses=[AIMessage(content="完成")])
+        runtime = AgentRuntime(
+            model,
+            Workspace(self.root),
+            AllowAll(),
+            project_rules=registry.rules_text(),
+        )
+        runtime.run("任务")
+        system_text = model.received_messages[0][0].content
+        self.assertIn("缩进用 4 个空格", system_text)
+        self.assertIn("回答用中文并给验证命令", system_text)
+        self.assertLess(
+            system_text.index("# 项目规则"),
+            system_text.index("# 全局规则"),
+        )
+
 
 class RuleSettingsPageTest(unittest.TestCase):
     @classmethod
@@ -364,7 +509,8 @@ class RuleSettingsPageTest(unittest.TestCase):
         qsettings = QSettings(str(base / "settings.ini"), QSettings.Format.IniFormat)
         self.settings = Settings(qsettings)
         self.settings.workspace_root = str(self.root)
-        self.registry = RuleRegistry(self.root)
+        self.user_dir = base / "user-rules"
+        self.registry = RuleRegistry(self.root, user_dir=self.user_dir)
         self.skills = SkillRegistry(self.root, user_dir=base / "user-skills")
         self.mcp = McpClientManager()
 
@@ -404,13 +550,22 @@ class RuleSettingsPageTest(unittest.TestCase):
     def test_page_lists_rules_and_directory(self) -> None:
         dialog = self._dialog()
         page = dialog._rules_page
+        self.assertEqual(page._scope, SCOPE_PROJECT)
         self.assertEqual(page._list.count(), 2)
         labels = [page._list.item(i).text() for i in range(2)]
         self.assertTrue(any("code-style" in text for text in labels))
         self.assertTrue(any("tests" in text for text in labels))
         self.assertIn(str(self.registry.workspace_dir), page._paths_label.text())
-        self.assertIn("共 2 条规则，2 条启用", page._paths_label.text())
+        self.assertNotIn(str(self.registry.user_dir), page._paths_label.text())
+        self.assertIn("项目规则目录：", page._paths_label.text())
+        self.assertIn("（2 条规则，2 条启用）", page._paths_label.text())
         self.assertIn("用 4 空格", page._editor.toPlainText())
+
+        page._scope_combo.setCurrentIndex(1)
+        self.assertIn(str(self.registry.user_dir), page._paths_label.text())
+        self.assertNotIn(str(self.registry.workspace_dir), page._paths_label.text())
+        self.assertIn("全局规则目录：", page._paths_label.text())
+        self.assertIn("（0 条规则，0 条启用）", page._paths_label.text())
         dialog.close()
 
     def test_invalid_rule_is_reported(self) -> None:
@@ -560,6 +715,119 @@ class RuleSettingsPageTest(unittest.TestCase):
         self.assertTrue(workspace_rules_dir(self.root).is_dir())
         dialog.close()
 
+    def test_global_scope_lists_and_cruds_global_rule(self) -> None:
+        write_user_rule(
+            self.user_dir,
+            "global-style",
+            "---\ndescription: 个人风格\n---\n\n# 偏好\n\n回答简洁\n",
+        )
+        self.registry.refresh()
+        dialog = self._dialog()
+        page = dialog._rules_page
+        page._scope_combo.setCurrentIndex(1)
+        self.assertEqual(page._scope, SCOPE_USER)
+        self.assertEqual(page._list.count(), 1)
+        self.assertEqual(page._current_name(), "global-style")
+        self.assertIn("回答简洁", page._editor.toPlainText())
+        label = page._paths_label.text()
+        self.assertIn(f"全局规则目录：{self.user_dir}", label)
+        self.assertIn("（1 条规则，1 条启用）", label)
+
+        with patch(
+            "app.ui.dialogs.rules_page.QInputDialog.getText",
+            return_value=("global-new", True),
+        ):
+            page._on_new()
+        self.assertTrue((self.user_dir / "global-new.md").is_file())
+        self.assertFalse((workspace_rules_dir(self.root) / "global-new.md").exists())
+        self.assertEqual(page._current_name(), "global-new")
+        self.assertEqual(page._list.count(), 2)
+        self.assertIn("全局约定", page._editor.toPlainText())
+
+        page._editor.setPlainText("# 新全局\n\n全局新内容\n")
+        page._on_save()
+        self.assertIn(
+            "全局新内容",
+            (self.user_dir / "global-new.md").read_text(encoding="utf-8"),
+        )
+        self.assertFalse(
+            (workspace_rules_dir(self.root) / "global-new.md").exists()
+        )
+
+        self._select(page, "global-style")
+        with patch(
+            "app.ui.dialogs.rules_page.QMessageBox.question",
+            return_value=QMessageBox.StandardButton.Yes,
+        ):
+            page._on_delete()
+        self.assertFalse((self.user_dir / "global-style.md").exists())
+        self.assertTrue((workspace_rules_dir(self.root) / "code-style.md").is_file())
+        self.assertEqual(page._list.count(), 1)
+
+        with patch("app.ui.dialogs.rules_page.QDesktopServices.openUrl") as opened:
+            page._on_open_dir()
+        opened.assert_called_once()
+        self.assertEqual(
+            Path(opened.call_args.args[0].toLocalFile()), self.user_dir
+        )
+        dialog.close()
+
+    def test_unchecking_global_rule_persists_disabled_state(self) -> None:
+        write_user_rule(self.user_dir, "global-style", "# 偏好\n\n回答简洁\n")
+        self.registry.refresh()
+        dialog = self._dialog()
+        page = dialog._rules_page
+        page._scope_combo.setCurrentIndex(1)
+        self._select(page, "global-style")
+        page._list.currentItem().setCheckState(Qt.CheckState.Unchecked)
+        dialog.accept()
+        self.assertIn("global-style", self.settings.disabled_rules_json)
+        self.assertEqual(
+            [r.name for r in self.registry.enabled], ["code-style", "tests"]
+        )
+        self.assertNotIn("回答简洁", self.registry.rules_text())
+        self.assertTrue((self.user_dir / "global-style.md").is_file())
+        dialog.close()
+
+    def test_scope_switch_preserves_unsubmitted_checks(self) -> None:
+        write_user_rule(self.user_dir, "global-style", "# 偏好\n\n回答简洁\n")
+        self.registry.refresh()
+        dialog = self._dialog()
+        page = dialog._rules_page
+        self._select(page, "tests")
+        page._list.currentItem().setCheckState(Qt.CheckState.Unchecked)
+        page._scope_combo.setCurrentIndex(1)
+        self.assertEqual(page._current_name(), "global-style")
+        page._scope_combo.setCurrentIndex(0)
+        self._select(page, "tests")
+        self.assertEqual(
+            page._list.currentItem().checkState(), Qt.CheckState.Unchecked
+        )
+        dialog.close()
+
+    def test_shadowed_global_rule_is_marked_and_not_loaded(self) -> None:
+        write_user_rule(self.user_dir, "code-style", "# 全局同名\n\n全局旧内容\n")
+        write_user_rule(self.user_dir, "global-only", "# 全局\n\n全局独有\n")
+        self.registry.refresh()
+        dialog = self._dialog()
+        page = dialog._rules_page
+        page._scope_combo.setCurrentIndex(1)
+        self.assertEqual(page._list.count(), 2)
+        item = next(
+            page._list.item(i)
+            for i in range(2)
+            if page._list.item(i).data(Qt.ItemDataRole.UserRole) == "code-style"
+        )
+        self.assertIn("已被项目同名规则覆盖", item.text())
+        self.assertFalse(item.flags() & Qt.ItemFlag.ItemIsUserCheckable)
+        label = page._paths_label.text()
+        self.assertIn("同名覆盖（项目规则优先）：code-style", label)
+        text = self.registry.rules_text()
+        self.assertNotIn("全局旧内容", text)
+        self.assertIn("全局独有", text)
+        self.assertIn("用 4 空格", text)
+        dialog.close()
+
 
 class _Signal:
     def connect(self, slot) -> None:
@@ -622,6 +890,8 @@ class RuleWindowTest(unittest.TestCase):
             self.assertEqual(
                 [r.name for r in window._rules.enabled], ["code-style", "tests"]
             )
+            self.assertEqual(window._rules.user_dir, self.user / "rules")
+            self.assertTrue(window._rules_watcher.watching(self.user / "rules"))
             other = self.base / "other"
             other.mkdir()
             write_rule(other, "other-rule", "# 其他\n\n别处约定\n")
@@ -629,6 +899,27 @@ class RuleWindowTest(unittest.TestCase):
             self.assertEqual([r.name for r in window._rules.enabled], ["other-rule"])
             self.assertIn("规则 1 条启用", window.statusBar().currentMessage())
             self.assertTrue(window._rules_watcher.watching(window._rules.workspace_dir))
+            self.assertTrue(window._rules_watcher.watching(self.user / "rules"))
+        finally:
+            window.close()
+
+    def test_window_loads_global_rules_and_keeps_them_across_workspaces(self) -> None:
+        user_rules = self.user / "rules"
+        write_user_rule(user_rules, "global-pref", "# 全局偏好\n\n统一用中文回复\n")
+        window = self._window()
+        try:
+            self.assertEqual(
+                [r.name for r in window._rules.enabled],
+                ["code-style", "tests", "global-pref"],
+            )
+            other = self.base / "other"
+            other.mkdir()
+            window._apply_workspace(other)
+            # 新工作区没有项目规则，全局规则仍然生效
+            self.assertEqual([r.name for r in window._rules.enabled], ["global-pref"])
+            self.assertIn("统一用中文回复", window._rules.rules_text())
+            self.assertIn("规则 1 条启用", window.statusBar().currentMessage())
+            self.assertTrue(window._rules_watcher.watching(user_rules))
         finally:
             window.close()
 
@@ -676,6 +967,48 @@ class RuleWindowTest(unittest.TestCase):
             self.assertIn("# 项目规则", project_rules)
             self.assertIn("用 4 空格", project_rules)
             self.assertIn("改完跑 unittest", project_rules)
+            window._finish_task("就绪")
+        finally:
+            window._active_handles.clear()
+            window.close()
+
+    def test_submit_passes_global_rules_to_runtime(self) -> None:
+        write_user_rule(self.user / "rules", "global-pref", "# 全局\n\n统一用中文回复\n")
+        config = ProviderConfig(
+            id="p1",
+            type="openai_compatible",
+            values={"name": "fake", "api_key": "sk-test", "model": "fake-model"},
+        )
+        self.settings.providers_json = ProviderStore.dumps([config])
+        self.settings.active_provider_id = "p1"
+        window = self._window()
+        try:
+            captured: dict = {}
+
+            class FakeRuntime:
+                def __init__(self, *args, **kwargs) -> None:
+                    captured["kwargs"] = kwargs
+
+                def run(self, *args, **kwargs):
+                    return []
+
+                def cancel(self) -> None:
+                    pass
+
+                usage = None
+                changes: list = []
+
+            window._manager.build_model = lambda cfg, effort="": object()
+            with patch("app.ui.main_window.AgentRuntime", FakeRuntime), patch(
+                "app.ui.main_window.run_in_thread", return_value=_Handle()
+            ):
+                window._on_submit("实现功能")
+
+            text = captured["kwargs"]["project_rules"]
+            self.assertIn("# 项目规则", text)
+            self.assertIn("# 全局规则", text)
+            self.assertIn("统一用中文回复", text)
+            self.assertLess(text.index("# 项目规则"), text.index("# 全局规则"))
             window._finish_task("就绪")
         finally:
             window._active_handles.clear()

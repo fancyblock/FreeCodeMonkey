@@ -401,7 +401,7 @@ class Workspace:
         if self._is_app_data(path):
             raise ToolError(
                 f"{STORE_DIR_NAME}/ 是应用数据目录（会话、skill 与规则），不能用 edit_file 修改。"
-                "要调整 skill 请在「编辑 → 设置 → Skills」里操作或直接在编辑器中改文件。"
+                "要调整 skill 请在「编辑 → 设置 → Skills」里操作；规则请在「编辑 → 设置 → 规则」里操作。"
             )
 
         # 新建文件：old_string 为空且目标不存在
