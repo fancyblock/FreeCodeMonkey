@@ -23,13 +23,13 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from app.i18n import tr
 from app.skills import Skill
 from app.skills.loader import SCOPE_USER, SCOPE_WORKSPACE
 
-_GROUPS = ((SCOPE_WORKSPACE, "工作区"), (SCOPE_USER, "用户级"))
+_GROUPS = ((SCOPE_WORKSPACE, tr("ui.widgets.skill_panel.1")), (SCOPE_USER, tr("ui.widgets.skill_panel.2")))
 _HINT = (
-    "勾选 = 本会话可用；取消后模型看不到、也调不到该 skill。\n"
-    "选择按会话保存，切换会话会恢复各自的选择。"
+    tr("ui.widgets.skill_panel.3")
 )
 _MAX_DESCRIPTION = 56
 
@@ -60,9 +60,9 @@ class SkillPanel(QWidget):
 
     # ---- 构建 ----
     def _build_ui(self) -> None:
-        title = QLabel("Skills")
+        title = QLabel(tr("ui.widgets.skill_panel.label.skills"))
         title.setProperty("role", "section")
-        title.setToolTip("本会话可用的 skill；启用/停用与信任授权在「编辑 → 设置 → Skills」")
+        title.setToolTip(tr("ui.widgets.skill_panel.SkillPanel._build_ui.1"))
 
         self._summary = QLabel()
         self._summary.setProperty("role", "caption")
@@ -144,7 +144,7 @@ class SkillPanel(QWidget):
                 widget.deleteLater()
 
         if not self._skills:
-            empty = QLabel("还没有 skill。把技能包放到工作区或用户级的 skills/ 目录，然后在「编辑 → 设置 → Skills」重新扫描。")
+            empty = QLabel(tr("ui.widgets.skill_panel.SkillPanel._rebuild.1"))
             empty.setProperty("role", "caption")
             empty.setWordWrap(True)
             self._content_layout.addWidget(empty)
@@ -169,13 +169,13 @@ class SkillPanel(QWidget):
         layout.setSpacing(0)
 
         stopped = skill.skill_id in self._disabled
-        box = QCheckBox(skill.name + ("（设置页已停用）" if stopped else ""))
+        box = QCheckBox(skill.name + (tr("ui.widgets.skill_panel.SkillPanel._make_row.1") if stopped else ""))
         box.setToolTip(
             f"{skill.name} · {skill.scope_label}\n{skill.description}\n"
             + (
-                "已在设置页停用：请到「编辑 → 设置 → Skills」启用后再勾选。"
+                tr("ui.widgets.skill_panel.SkillPanel._make_row.2")
                 if stopped
-                else "取消勾选 = 本会话内完全排除该 skill。"
+                else tr("ui.widgets.skill_panel.SkillPanel._make_row.3")
             )
         )
         box.setEnabled(self._checks_enabled and not stopped)
@@ -212,8 +212,7 @@ class SkillPanel(QWidget):
             and skill.skill_id not in self._excluded
         )
         lines = [
-            f"本会话可用 {available} / {len(self._skills)}"
-            f"（已停用 {len(self._disabled)} · 本会话取消 {len(self._excluded)}）",
+            tr("ui.widgets.skill_panel.SkillPanel._update_summary.1", available, len(self._skills), len(self._disabled), len(self._excluded)),
             _HINT,
         ]
         if self._note:

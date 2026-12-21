@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (
     QWidgetAction,
 )
 
+from app.i18n import tr
 from app.skills import Skill
 
 
@@ -90,10 +91,9 @@ class SkillPicker(QPushButton):
     def _update_label(self) -> None:
         count = len(self._selected)
         self.setText(f"Skills ({count})" if count else "Skills")
-        names = "、".join(self._selected) if count else "未选择"
+        names = "、".join(self._selected) if count else tr("ui.widgets.skill_picker.SkillPicker._update_label.1")
         self.setToolTip(
-            f"本轮强制加载的 skill：{names}\n"
-            "勾选在会话内持续有效；新建或切换会话时自动清空。"
+            tr("ui.widgets.skill_picker.SkillPicker._update_label.2", names)
         )
 
     def _on_item_changed(self, item: QListWidgetItem) -> None:

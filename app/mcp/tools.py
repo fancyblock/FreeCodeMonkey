@@ -18,6 +18,7 @@ import re
 from typing import Any, Iterable
 
 from app.agent.tools import DANGER_WRITE, Tool
+from app.i18n import tr
 
 from .client import ERROR_PREFIX, McpClientManager, McpToolInfo
 
@@ -61,7 +62,7 @@ def tool_name_for(info: McpToolInfo, taken: Iterable[str] = ()) -> str:
 
 
 def _description(info: McpToolInfo) -> str:
-    text = info.description or f"{info.name}（由 MCP server {info.server_name} 提供）"
+    text = info.description or tr("mcp.tools._description.1", info.name, info.server_name)
     text = f"[MCP:{info.server_name}] {text}"
     if len(text) > MAX_DESCRIPTION_CHARS:
         text = text[:MAX_DESCRIPTION_CHARS].rstrip() + "…"

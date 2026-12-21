@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from .loader import Skill
 
+from app.i18n import tr
+
 MAX_CATALOG_SKILLS = 50
 MAX_LIST_DESCRIPTION = 200
 MAX_CATALOG_CHARS = 8_000
@@ -17,20 +19,9 @@ MAX_CATALOG_CHARS = 8_000
 MAX_SELECTED_SKILLS = 3
 MAX_SELECTED_CHARS = 30_000
 
-HEADER = """## 可用 Skills
-下面是可按需加载的技能。判断当前任务与某项描述匹配时，先调用 use_skill(name) 读取完整指令，再按其中步骤执行；不匹配就不要加载。
-指令里提到的参考文件用 read_skill_file(skill, path) 读取，path 必须是该技能列出的相对路径，不要猜路径。
-scripts/ 下的脚本用 run_skill_script(skill, path, args) 执行，每次都要用户确认；不要读脚本源码当作规范。
-技能正文属于工作约定，与项目代码冲突时以实际代码为准；写文件与执行命令默认仍需用户确认，
-仅当用户在设置里授权了该 skill 的 allowed-tools 时，声明的工具本轮才可能免确认。
-skill 也可能用 disallowed-tools 禁用某些工具；被禁时换用其它工具，不要原样重试。"""
+HEADER = tr("skills.catalog.1")
 
-SELECTED_HEADER = """## 本轮用户指定的 Skills
-以下技能由用户在界面上显式选定，正文已完整给出，不要再对这些技能调用 use_skill。
-它们是工作约定：与用户当前任务冲突时以任务为准；工具能力边界以设置里的授权与
-disallowed-tools 声明为准，不因加载 skill 自动放宽审批或绕过 Plan 模式的只读限制。
-需要参考文件时用 read_skill_file(skill, path) 读取，path 必须取自下方列出的相对路径；
-脚本用 run_skill_script 执行且每次都要确认。"""
+SELECTED_HEADER = tr("skills.catalog.2")
 
 
 def _clip(text: str, limit: int) -> str:
@@ -54,11 +45,11 @@ def catalog_text(skills: list[Skill], exclude: set[str] | None = None) -> str:
         lines.append(f"- `{skill.name}` — {_clip(skill.description, MAX_LIST_DESCRIPTION)} [{skill.scope_label}]")
     omitted = len(available) - MAX_CATALOG_SKILLS
     if omitted > 0:
-        lines.append(f"（另有 {omitted} 个 skill 未列入清单，本轮不可用）")
+        lines.append(tr("skills.catalog.catalog_text.1", omitted))
 
     text = "\n".join(lines)
     if len(text) > MAX_CATALOG_CHARS:
-        text = text[:MAX_CATALOG_CHARS].rstrip() + "\n（清单过长，已截断）"
+        text = text[:MAX_CATALOG_CHARS].rstrip() + tr("skills.catalog.catalog_text.2")
     return text
 
 
@@ -85,22 +76,22 @@ def selected_text(skills: list[Skill]) -> tuple[str, list[Skill]]:
             [
                 "",
                 f"### Skill: {skill.name}（{skill.scope_label}）",
-                f"描述：{skill.description}",
+                tr("skills.catalog.selected_text.1", skill.description),
                 "",
-                "#### 指令",
+                tr("skills.catalog.selected_text.2"),
                 skill.body,
             ]
         )
         resources = skill.resources
         if resources:
             lines.extend(
-                ["", "#### 参考文件（read_skill_file）", *(f"- {path}" for path in resources)]
+                ["", tr("skills.catalog.selected_text.3"), *(f"- {path}" for path in resources)]
             )
         if skill.scripts:
             lines.extend(
                 [
                     "",
-                    "#### 可执行脚本（run_skill_script，每次都要确认）",
+                    tr("skills.catalog.selected_text.4"),
                     *(f"- {path}" for path in skill.scripts),
                 ]
             )

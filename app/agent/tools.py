@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from app.constants import STORE_DIR_NAME
+from app.i18n import tr
 
 from .changes import SKIP_DIRS, FileChange, changed_files, snapshot
 
@@ -71,7 +72,7 @@ class Tool:
 def _require_text(args: dict[str, Any], key: str) -> str:
     value = args.get(key)
     if not isinstance(value, str) or not value.strip():
-        raise ToolError(f"缺少必填参数 {key}")
+        raise ToolError(tr("agent.tools._require_text.1", key))
     return value
 
 
@@ -88,7 +89,7 @@ def _truncate(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
     head = limit * 2 // 5
     tail = limit - head
     removed = len(text) - limit
-    return f"{text[:head]}\n\n...（已省略 {removed} 个字符）...\n\n{text[-tail:]}"
+    return tr("agent.tools._truncate.1", text[:head], removed, text[-tail:])
 
 
 def _human_size(size: int) -> str:
@@ -118,7 +119,7 @@ class Workspace:
     ) -> None:
         self._root = Path(root).expanduser().resolve()
         if not self._root.is_dir():
-            raise ValueError(f"工作目录不存在：{self._root}")
+            raise ValueError(tr("agent.tools.Workspace.__init__.1", self._root))
         self._read_only = read_only
         tools = self._build_tools()
         if extra_tools:
@@ -159,15 +160,15 @@ class Workspace:
         tool = self.get(name)
         if tool is None:
             available = "、".join(t.name for t in self._tools)
-            return f"错误：工具 {name} 不存在。可用工具：{available}"
+            return tr("agent.tools.Workspace.call.1", name, available)
         if not isinstance(args, dict):
             args = {}
         try:
             result = tool.func(args)
         except ToolError as exc:
-            return f"错误：{exc}"
+            return tr("agent.tools.Workspace.call.2", exc)
         except Exception as exc:  # noqa: BLE001 - 工具异常统一回给模型
-            return f"工具执行异常：{type(exc).__name__}: {exc}"
+            return tr("agent.tools.Workspace.call.3", type(exc).__name__, exc)
         # pin_results 的工具自己保证输出上限（skill 正文/资源）。再统一截一次
         # 会把不可压缩的指令中段永久切掉，模型也没法重新调用取回。
         return result if tool.pin_results else _truncate(result)
@@ -200,14 +201,13 @@ class Workspace:
         try:
             resolved = candidate.resolve()
         except OSError as exc:
-            raise ToolError(f"无法解析路径 {raw!r}：{exc}") from exc
+            raise ToolError(tr("agent.tools.Workspace._resolve.1", raw, exc)) from exc
         if resolved != self._root and not resolved.is_relative_to(self._root):
             raise ToolError(
-                f"路径超出工作区范围：{raw}。工作区根目录是 {self._root}，"
-                "只能用相对路径或工作区内的绝对路径。"
+                tr("agent.tools.Workspace._resolve.2", raw, self._root)
             )
         if not allow_missing and not resolved.exists():
-            raise ToolError(f"路径不存在：{raw}")
+            raise ToolError(tr("agent.tools.Workspace._resolve.3", raw))
         return resolved
 
     def _iter_files(self, base: Path) -> Iterator[Path]:
@@ -240,36 +240,36 @@ class Workspace:
     def _read_file(self, args: dict[str, Any]) -> str:
         path = self._resolve(_require_text(args, "path"))
         if path.is_dir():
-            raise ToolError(f"{self._rel(path)} 是目录，查看目录结构请用 list_dir")
+            raise ToolError(tr("agent.tools.Workspace._read_file.1", self._rel(path)))
 
         try:
             raw = path.read_text(encoding="utf-8")
         except UnicodeDecodeError as exc:
-            raise ToolError("该文件不是 UTF-8 文本（可能是二进制），无法读取") from exc
+            raise ToolError(tr("agent.tools.Workspace._read_file.2")) from exc
         except OSError as exc:
-            raise ToolError(f"读取失败：{exc}") from exc
+            raise ToolError(tr("agent.tools.Workspace._read_file.3", exc)) from exc
 
         lines = raw.splitlines()
         total = len(lines)
         if total == 0:
-            return f"{self._rel(path)} 是空文件（0 行）"
+            return tr("agent.tools.Workspace._read_file.4", self._rel(path))
 
         start = max(1, _as_int(args.get("start_line"), 1))
         end_value = _as_int(args.get("end_line"), 0)
         end = total if end_value <= 0 else min(end_value, total)
         if start > total:
-            raise ToolError(f"起始行 {start} 超出文件长度（共 {total} 行）")
+            raise ToolError(tr("agent.tools.Workspace._read_file.5", start, total))
         if end < start:
-            raise ToolError(f"结束行 {end} 小于起始行 {start}")
+            raise ToolError(tr("agent.tools.Workspace._read_file.6", end, start))
 
         # 单次最多 400 行，避免一次占满上下文
         clipped_end = min(end, start + MAX_READ_LINES - 1)
         body = "\n".join(
             f"{number:>5}\t{lines[number - 1]}" for number in range(start, clipped_end + 1)
         )
-        header = f"# {self._rel(path)}（共 {total} 行，显示 {start}-{clipped_end}）"
+        header = tr("agent.tools.Workspace._read_file.7", self._rel(path), total, start, clipped_end)
         if clipped_end < total:
-            footer = f"\n\n（还有 {total - clipped_end} 行，可用 start_line={clipped_end + 1} 继续）"
+            footer = tr("agent.tools.Workspace._read_file.8", total - clipped_end, clipped_end + 1)
         else:
             footer = ""
         return f"{header}\n{body}{footer}"
@@ -277,7 +277,7 @@ class Workspace:
     def _list_dir(self, args: dict[str, Any]) -> str:
         base = self._resolve(args.get("path") or ".")
         if not base.is_dir():
-            raise ToolError(f"{self._rel(base)} 不是目录")
+            raise ToolError(tr("agent.tools.Workspace._list_dir.1", self._rel(base)))
         depth = max(1, min(_as_int(args.get("depth"), 1), 3))
 
         lines: list[str] = [f"# {self._rel(base)}（depth={depth}）"]
@@ -290,7 +290,7 @@ class Workspace:
                     current.iterdir(), key=lambda p: (p.is_file(), p.name.lower())
                 )
             except OSError as exc:
-                lines.append(f"{'  ' * level}（无法读取：{exc}）")
+                lines.append(tr("agent.tools.Workspace._list_dir.2", '  ' * level, exc))
                 continue
             indent = "  " * level
             for entry in entries:
@@ -310,7 +310,7 @@ class Workspace:
                         size = 0
                     lines.append(f"{indent}{entry.name}  {_human_size(size)}")
         if truncated:
-            lines.append(f"...（超过 {MAX_LIST_ENTRIES} 项，已截断，请缩小 path 范围）")
+            lines.append(tr("agent.tools.Workspace._list_dir.3", MAX_LIST_ENTRIES))
         return "\n".join(lines)
 
     def _grep(self, args: dict[str, Any]) -> str:
@@ -321,7 +321,7 @@ class Workspace:
         try:
             regex = re.compile(pattern)
         except re.error as exc:
-            raise ToolError(f"正则表达式无效：{exc}") from exc
+            raise ToolError(tr("agent.tools.Workspace._grep.1", exc)) from exc
 
         output: list[str] = []
         hit_total = 0
@@ -368,13 +368,13 @@ class Workspace:
                 previous = index
 
         if hit_total == 0:
-            hint = "可以缩短 pattern，或先用 list_dir 确认目录结构"
+            hint = tr("agent.tools.Workspace._grep.2")
             if glob_filter:
-                hint += f"，或去掉 glob={glob_filter} 再试"
-            return f"未找到匹配 {pattern!r}。{hint}。"
+                hint += tr("agent.tools.Workspace._grep.3", glob_filter)
+            return tr("agent.tools.Workspace._grep.4", pattern, hint)
 
-        header = f"# 搜索 {pattern!r}：共 {hit_total} 处命中"
-        footer = "\n（输出已截断，请缩小 path 或加 glob 过滤）" if truncated else ""
+        header = tr("agent.tools.Workspace._grep.5", pattern, hit_total)
+        footer = tr("agent.tools.Workspace._grep.6") if truncated else ""
         return "\n".join([header, *output]) + footer
 
     def _match_glob(self, path: Path, pattern: str) -> bool:
@@ -393,67 +393,63 @@ class Workspace:
         old_string = args.get("old_string")
         new_string = args.get("new_string")
         if not isinstance(old_string, str) or not isinstance(new_string, str):
-            raise ToolError("old_string 与 new_string 都必须是字符串（新建文件时 old_string 传空串）")
+            raise ToolError(tr("agent.tools.Workspace._edit_file.1"))
 
         path = self._resolve(raw_path, allow_missing=True)
         # SKILL.md 正文等同系统提示词：不能让模型通过 edit_file 改写自己的指令。
         # 该目录也不参与改动快照，放任写入会变成「改了却看不见」。
         if self._is_app_data(path):
             raise ToolError(
-                f"{STORE_DIR_NAME}/ 是应用数据目录（会话、skill 与规则），不能用 edit_file 修改。"
-                "要调整 skill 请在「编辑 → 设置 → Skills」里操作；规则请在「编辑 → 设置 → 规则」里操作。"
+                tr("agent.tools.Workspace._edit_file.2", STORE_DIR_NAME)
             )
 
         # 新建文件：old_string 为空且目标不存在
         if not path.exists():
             if old_string != "":
                 raise ToolError(
-                    f"文件不存在：{raw_path}。若要新建文件，请把 old_string 设为空字符串，"
-                    "new_string 传入完整内容。"
+                    tr("agent.tools.Workspace._edit_file.3", raw_path)
                 )
             try:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(new_string, encoding="utf-8")
             except OSError as exc:
-                raise ToolError(f"新建失败：{exc}") from exc
+                raise ToolError(tr("agent.tools.Workspace._edit_file.4", exc)) from exc
             lines = len(new_string.splitlines())
             self._note_edit(self._rel(path), lines, 0)
-            return f"已新建 {self._rel(path)}（{lines} 行）"
+            return tr("agent.tools.Workspace._edit_file.5", self._rel(path), lines)
 
         if path.is_dir():
-            raise ToolError(f"{self._rel(path)} 是目录，不能编辑")
+            raise ToolError(tr("agent.tools.Workspace._edit_file.6", self._rel(path)))
         if old_string == "":
-            raise ToolError("old_string 不能为空。要整文件覆盖请先 read_file 确认内容，或改用精确替换。")
+            raise ToolError(tr("agent.tools.Workspace._edit_file.7"))
 
         try:
             original = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
-            raise ToolError(f"读取失败：{exc}") from exc
+            raise ToolError(tr("agent.tools.Workspace._edit_file.8", exc)) from exc
 
         occurrences = original.count(old_string)
         if occurrences == 0:
             raise ToolError(
-                "未找到 old_string。请先用 read_file 确认原文，"
-                "注意缩进、空格与换行必须完全一致（建议复制原文片段）。"
+                tr("agent.tools.Workspace._edit_file.9")
             )
         if occurrences > 1:
             raise ToolError(
-                f"old_string 在原文件中出现 {occurrences} 次，无法确定改哪一处。"
-                "请扩大上下文，让匹配片段唯一。"
+                tr("agent.tools.Workspace._edit_file.10", occurrences)
             )
 
         updated = original.replace(old_string, new_string, 1)
         try:
             path.write_text(updated, encoding="utf-8")
         except OSError as exc:
-            raise ToolError(f"写入失败：{exc}") from exc
+            raise ToolError(tr("agent.tools.Workspace._edit_file.11", exc)) from exc
 
         old_lines = len(old_string.splitlines())
         new_lines = len(new_string.splitlines())
         self._note_edit(self._rel(path), new_lines, old_lines)
         delta = new_lines - old_lines
         sign = f"{delta:+d}" if delta else "±0"
-        return f"已修改 {self._rel(path)}（行数 {sign}，当前 {len(updated.splitlines())} 行）"
+        return tr("agent.tools.Workspace._edit_file.12", self._rel(path), sign, len(updated.splitlines()))
 
     def _run_command(self, args: dict[str, Any]) -> str:
         command = _require_text(args, "command")
@@ -474,16 +470,15 @@ class Workspace:
             )
         except subprocess.TimeoutExpired:
             raise ToolError(
-                f"命令超过 {timeout} 秒未结束，已终止。"
-                "若确实需要长时间运行，请把命令拆小，或显式传入更大的 timeout。"
+                tr("agent.tools.Workspace._run_command.1", timeout)
             )
         except OSError as exc:
-            raise ToolError(f"无法执行命令：{exc}") from exc
+            raise ToolError(tr("agent.tools.Workspace._run_command.2", exc)) from exc
 
         stdout = completed.stdout.strip()
         stderr = completed.stderr.strip()
-        parts = [f"退出码：{completed.returncode}"]
-        parts.append(f"--- stdout ---\n{stdout or '(空)'}")
+        parts = [tr("agent.tools.Workspace._run_command.3", completed.returncode)]
+        parts.append(f"--- stdout ---\n{stdout or tr("agent.tools.Workspace._run_command.4")}")
         if stderr:
             parts.append(f"--- stderr ---\n{stderr}")
         return "\n".join(parts)
@@ -497,22 +492,20 @@ class Workspace:
             Tool(
                 name="read_file",
                 description=(
-                    "读取工作区内一个文本文件，返回带行号的完整内容。"
-                    "大文件请用 start_line/end_line 分段读，一次最多 400 行。"
-                    "修改文件前先用它确认原文，避免编辑失败。"
+                    tr("agent.tools.Workspace._build_tools.1")
                 ),
                 parameters={
                     "type": "object",
                     "properties": {
                         "path": {
                             "type": "string",
-                            "description": "相对工作区根目录的路径，例如 app/ui/main_window.py",
+                            "description": tr("agent.tools.Workspace._build_tools.2"),
                         },
                         "start_line": {
                             "type": "integer",
-                            "description": "起始行（从 1 开始），省略表示从头读",
+                            "description": tr("agent.tools.Workspace._build_tools.3"),
                         },
-                        "end_line": {"type": "integer", "description": "结束行（含），省略表示读到末尾"},
+                        "end_line": {"type": "integer", "description": tr("agent.tools.Workspace._build_tools.4")},
                     },
                     "required": ["path"],
                 },
@@ -521,15 +514,13 @@ class Workspace:
             Tool(
                 name="list_dir",
                 description=(
-                    "列出目录结构，含文件名与大小。path 省略表示工作区根目录。"
-                    "depth 最大 3。了解项目布局时先用它，不要猜路径。"
-                    "已自动跳过 .git、.venv、node_modules 等目录。"
+                    tr("agent.tools.Workspace._build_tools.5")
                 ),
                 parameters={
                     "type": "object",
                     "properties": {
-                        "path": {"type": "string", "description": "目录路径，省略为根目录"},
-                        "depth": {"type": "integer", "description": "展开层数 1-3，默认 1"},
+                        "path": {"type": "string", "description": tr("agent.tools.Workspace._build_tools.6")},
+                        "depth": {"type": "integer", "description": tr("agent.tools.Workspace._build_tools.7")},
                     },
                     "required": [],
                 },
@@ -538,22 +529,20 @@ class Workspace:
             Tool(
                 name="grep",
                 description=(
-                    "在工作区文件内容里按正则搜索，返回 文件:行号: 内容。"
-                    "定位代码位置时优先用它，比逐个读文件快得多。"
-                    "可用 glob 限定文件类型（如 *.py）。输出上限 80 行。"
+                    tr("agent.tools.Workspace._build_tools.8")
                 ),
                 parameters={
                     "type": "object",
                     "properties": {
-                        "pattern": {"type": "string", "description": "Python 正则表达式"},
-                        "path": {"type": "string", "description": "搜索范围，省略为整个工作区"},
+                        "pattern": {"type": "string", "description": tr("agent.tools.Workspace._build_tools.9")},
+                        "path": {"type": "string", "description": tr("agent.tools.Workspace._build_tools.10")},
                         "glob": {
                             "type": "string",
-                            "description": "文件名过滤，例如 *.py 或 **/ui/*.py",
+                            "description": tr("agent.tools.Workspace._build_tools.11"),
                         },
                         "context_lines": {
                             "type": "integer",
-                            "description": "命中行前后额外显示的行数 0-3，默认 0",
+                            "description": tr("agent.tools.Workspace._build_tools.12"),
                         },
                     },
                     "required": ["pattern"],
@@ -563,20 +552,17 @@ class Workspace:
             Tool(
                 name="edit_file",
                 description=(
-                    "对文件做精确字符串替换：old_string 必须在文件中唯一出现，"
-                    "否则报错，此时请扩大上下文重试。"
-                    "新建文件时把 old_string 传空字符串，new_string 传完整内容。"
-                    "改完建议用 run_command 跑测试或读回文件确认。"
+                    tr("agent.tools.Workspace._build_tools.13")
                 ),
                 parameters={
                     "type": "object",
                     "properties": {
-                        "path": {"type": "string", "description": "目标文件路径"},
+                        "path": {"type": "string", "description": tr("agent.tools.Workspace._build_tools.14")},
                         "old_string": {
                             "type": "string",
-                            "description": "要被替换的原文片段，必须唯一；新建文件时传空串",
+                            "description": tr("agent.tools.Workspace._build_tools.15"),
                         },
-                        "new_string": {"type": "string", "description": "替换后的内容"},
+                        "new_string": {"type": "string", "description": tr("agent.tools.Workspace._build_tools.16")},
                     },
                     "required": ["path", "old_string", "new_string"],
                 },
@@ -587,17 +573,15 @@ class Workspace:
             Tool(
                 name="run_command",
                 description=(
-                    "在工作区根目录执行 shell 命令（Windows 下为 cmd），返回退出码与输出。"
-                    "用它跑测试、构建、查依赖、看 git 状态。"
-                    "禁止执行交互式命令与不可逆的破坏性操作；输出过长会被截断。"
+                    tr("agent.tools.Workspace._build_tools.17")
                 ),
                 parameters={
                     "type": "object",
                     "properties": {
-                        "command": {"type": "string", "description": "完整命令行"},
+                        "command": {"type": "string", "description": tr("agent.tools.Workspace._build_tools.18")},
                         "timeout": {
                             "type": "integer",
-                            "description": "超时秒数，默认 60，上限 600",
+                            "description": tr("agent.tools.Workspace._build_tools.19"),
                         },
                     },
                     "required": ["command"],

@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from app.i18n import tr
 from app.ui.icons import icon
 from app.ui.theme import palette
 
@@ -25,7 +26,7 @@ from app.ui.theme import palette
 _TITLE_ROLE = Qt.ItemDataRole.UserRole + 1
 _TIP_ROLE = Qt.ItemDataRole.UserRole + 2
 
-_RUNNING_HINT = "正在执行任务…"
+_RUNNING_HINT = tr("ui.widgets.session_list.1")
 # 8px 在窄栏里太不起眼，10px 既醒目又不至于把标题挤走
 _DOT_SIZE = 10
 
@@ -51,7 +52,7 @@ class SessionList(QWidget):
         self._connect_signals()
 
     def _build_ui(self) -> None:
-        title = QLabel("会话")
+        title = QLabel(tr("ui.widgets.session_list.SessionList._build_ui.1"))
         title.setProperty("role", "section")
 
         self._list.setMinimumWidth(140)
@@ -63,14 +64,14 @@ class SessionList(QWidget):
         self._list.setUniformItemSizes(False)
         self._list.setSelectionMode(QListWidget.SelectionMode.SingleSelection)
         self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._list.setToolTip("双击切换会话，右键删除")
+        self._list.setToolTip(tr("ui.widgets.session_list.SessionList._build_ui.2"))
         self._list.setIconSize(QSize(_DOT_SIZE, _DOT_SIZE))
 
         # 左栏窄，两个长标签横排放不下，改成上下两行各占满宽度
-        self._export_current_button = QPushButton("导出当前会话")
-        self._export_current_button.setToolTip("把当前这一轮对话导出成 Markdown 文件")
-        self._export_all_button = QPushButton("导出全部会话")
-        self._export_all_button.setToolTip("把所有有内容的会话导出到同一个 Markdown 文件")
+        self._export_current_button = QPushButton(tr("ui.widgets.session_list.SessionList._build_ui.3"))
+        self._export_current_button.setToolTip(tr("ui.widgets.session_list.SessionList._build_ui.4"))
+        self._export_all_button = QPushButton(tr("ui.widgets.session_list.SessionList._build_ui.5"))
+        self._export_all_button.setToolTip(tr("ui.widgets.session_list.SessionList._build_ui.6"))
 
         exports = QVBoxLayout()
         exports.setContentsMargins(0, 0, 0, 0)
@@ -107,11 +108,11 @@ class SessionList(QWidget):
             return
         # 右键不改变选中项：删除别的会话不应让当前高亮跳走
         menu = QMenu(self)
-        delete_action = menu.addAction("删除会话")
+        delete_action = menu.addAction(tr("ui.widgets.session_list.SessionList._open_context_menu.1"))
         # id 里的目标目录：归属推断错了时由用户自己纠正
         moves: dict[object, str] = {}
         if self._move_targets:
-            submenu = menu.addMenu("移动到其他工作区")
+            submenu = menu.addMenu(tr("ui.widgets.session_list.SessionList._open_context_menu.2"))
             for label, path in self._move_targets:
                 action = submenu.addAction(label)
                 action.setToolTip(path)

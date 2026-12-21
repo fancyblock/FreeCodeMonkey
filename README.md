@@ -86,6 +86,10 @@ main.py                          应用入口
 app/
 ├── constants.py                 全局常量
 ├── config/settings.py           QSettings 持久化配置（含工作区路径）
+├── i18n.py                      字符串表：tr(key, *args) 取文案并格式化模板
+├── strings/zh-CN.json          界面 / 提示文案表（键 = 模块.作用域.序号）
+├── i18n.py                      字符串表：tr(key, *args) 取文案并格式化模板
+├── strings/zh-CN.json          界面 / 提示文案表（键 = 模块.作用域.序号）
 ├── core/                        LLM Provider 管理（与 agent 无关）
 │   ├── provider_types.py        类型元数据 + LangChain 模型工厂
 │   ├── provider_config.py       配置模型 + JSON 编解码
@@ -136,6 +140,20 @@ app/
     │                            顶栏 MCP 开关下拉、任务队列栏、右侧 Skills 会话勾选栏（QScrollArea）
     └── dialogs/                 Provider / MCP / Skills / 规则 设置页、文件预览
 ```
+
+#### 文本与字符串表
+
+界面、报错、导出文档以及给模型的提示词都不再写死在代码里，统一放在 `app/strings/zh-CN.json`，由 `app/i18n.py` 的 `tr()` 按 key 读取。
+key 的格式是「模块路径.类/函数.序号」（如 `ui.main_window.MainWindow._build_ui.12`）；带占位符的模板用 `{0}`、`{1}`，传给 `tr(key, *args)` 的参数按位置填充，不传参数时原样返回模板（供调用方后续自己 `.format`）。
+
+改文案只需编辑这份 JSON；新增语言时复制一份同名 JSON（如 `en-US.json`），并用环境变量 `FREECODEMONKEY_LOCALE` 指定语言标识即可，找不到对应表会回落到 `zh-CN`。`tests/test_i18n.py` 会守卫「源码引用的 key 都存在」和「代码里没有残留中文硬编码」。
+
+#### 文本与字符串表
+
+界面、报错、导出文档以及给模型的提示词都不再写死在代码里，统一放在 `app/strings/zh-CN.json`，由 `app/i18n.py` 的 `tr()` 按 key 读取。
+key 的格式是「模块路径.类/函数.序号」（如 `ui.main_window.MainWindow._build_ui.12`）；带占位符的模板用 `{0}`、`{1}`，传给 `tr(key, *args)` 的参数按位置填充，不传参数时原样返回模板（供调用方后续自己 `.format`）。
+
+改文案只需编辑这份 JSON；新增语言时复制一份同名 JSON（如 `en-US.json`），并用环境变量 `FREECODEMONKEY_LOCALE` 指定语言标识即可，找不到对应表会回落到 `zh-CN`。`tests/test_i18n.py` 会守卫「源码引用的 key 都存在」和「代码里没有残留中文硬编码」。
 
 #### 界面与主题
 

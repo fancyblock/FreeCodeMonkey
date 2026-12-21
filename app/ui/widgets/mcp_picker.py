@@ -20,14 +20,13 @@ from PyQt6.QtWidgets import (
     QWidgetAction,
 )
 
-from app.mcp import McpServerConfig, McpServerStatus
+from app.i18n import tr
+from app.mcp import DISABLED_ERROR, McpServerConfig, McpServerStatus
 
 # 列表项右侧的状态说明。具体的报错文本放 tooltip，免得把下拉撑得过宽。
-STATUS_DISABLED = "已禁用"
-STATUS_PENDING = "未连接"
-STATUS_FAILED = "连接失败"
-# manager 给禁用 server 填的 error 文本，与上面的常量同值，比对时用得到
-_DISABLED_ERROR = STATUS_DISABLED
+STATUS_DISABLED = DISABLED_ERROR
+STATUS_PENDING = tr("ui.widgets.mcp_picker.2")
+STATUS_FAILED = tr("ui.widgets.mcp_picker.3")
 
 
 class McpPicker(QPushButton):
@@ -51,7 +50,7 @@ class McpPicker(QPushButton):
         self._holder = QWidgetAction(self._menu)
         self._holder.setDefaultWidget(self._list)
         self._menu.addAction(self._holder)
-        self._manage_action = self._menu.addAction("配置 MCP Server…")
+        self._manage_action = self._menu.addAction(tr("ui.widgets.mcp_picker.McpPicker.__init__.1"))
         self._manage_action.triggered.connect(self.manage_requested)
         self.setMenu(self._menu)
         self._list.itemChanged.connect(self._on_item_changed)
@@ -86,7 +85,7 @@ class McpPicker(QPushButton):
         if status is None:
             return STATUS_PENDING
         if status.connected:
-            return f"{len(status.tools)} 个工具"
+            return tr("ui.widgets.mcp_picker.McpPicker._status_text.1", len(status.tools))
         if status.error:
             return STATUS_FAILED
         return STATUS_PENDING
@@ -94,29 +93,29 @@ class McpPicker(QPushButton):
     def _tooltip(self, config: McpServerConfig) -> str:
         lines = [config.label]
         if config.is_http:
-            lines.append("传输方式：HTTP")
-            lines.append(f"地址：{config.url}")
+            lines.append(tr("ui.widgets.mcp_picker.McpPicker._tooltip.1"))
+            lines.append(tr("ui.widgets.mcp_picker.McpPicker._tooltip.2", config.url))
         else:
-            lines.append("传输方式：本机子进程（stdio）")
+            lines.append(tr("ui.widgets.mcp_picker.McpPicker._tooltip.3"))
             command = " ".join([config.command, *config.args]).strip()
-            lines.append(f"命令：{command}")
+            lines.append(tr("ui.widgets.mcp_picker.McpPicker._tooltip.4", command))
         if not config.enabled:
-            lines.append("当前已关闭：不连接，也不向模型提供工具")
+            lines.append(tr("ui.widgets.mcp_picker.McpPicker._tooltip.5"))
         else:
             status = self._statuses.get(config.id)
             if status is not None and status.connected:
-                lines.append(f"已连接，{len(status.tools)} 个工具可用")
-            elif status is not None and status.error and status.error != _DISABLED_ERROR:
-                lines.append(f"连接失败：{status.error}")
+                lines.append(tr("ui.widgets.mcp_picker.McpPicker._tooltip.6", len(status.tools)))
+            elif status is not None and status.error and status.error != DISABLED_ERROR:
+                lines.append(tr("ui.widgets.mcp_picker.McpPicker._tooltip.7", status.error))
             else:
-                lines.append("尚未连接")
+                lines.append(tr("ui.widgets.mcp_picker.McpPicker._tooltip.8"))
         return "\n".join(lines)
 
     def _rebuild(self) -> None:
         self._list.blockSignals(True)
         self._list.clear()
         if not self._configs:
-            empty = QListWidgetItem("还没有配置 MCP Server")
+            empty = QListWidgetItem(tr("ui.widgets.mcp_picker.McpPicker._rebuild.1"))
             empty.setFlags(Qt.ItemFlag.NoItemFlags)
             self._list.addItem(empty)
         for config in self._configs:
@@ -145,8 +144,8 @@ class McpPicker(QPushButton):
     def _update_label(self) -> None:
         total = len(self._configs)
         if not total:
-            self.setText("MCP")
-            self.setToolTip("还没有配置 MCP Server\n点开可去设置里添加")
+            self.setText(tr("ui.widgets.mcp_picker.label.mcp"))
+            self.setToolTip(tr("ui.widgets.mcp_picker.McpPicker._update_label.1"))
             return
         connected = sum(
             1
@@ -155,10 +154,9 @@ class McpPicker(QPushButton):
             and (status := self._statuses.get(config.id)) is not None
             and status.connected
         )
-        self.setText(f"MCP {connected}/{total}")
+        self.setText(tr("ui.widgets.mcp_picker.label.count", connected, total))
         self.setToolTip(
-            f"已连接 {connected} / 共 {total} 个 MCP Server\n"
-            "点开可逐个开关：关闭的 server 不连接，也不向模型提供工具。"
+            tr("ui.widgets.mcp_picker.McpPicker._update_label.2", connected, total)
         )
 
     def _on_item_changed(self, item: QListWidgetItem) -> None:

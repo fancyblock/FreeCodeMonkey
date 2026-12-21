@@ -76,10 +76,11 @@ EXCLUDES = [
     "pandas",
 ]
 
-# (源, 包内目录)。app/ui/assets 由 branding.py 按 __file__ 定位，
-# sound 由 app/ui/sound.py 按 parents[2] 定位，两者在冻结后都落在 sys._MEIPASS 下。
+# (源, 包内目录)。app/ui/assets 由 branding.py、app/strings 由 i18n.py 按 __file__ 定位，
+# sound 由 app/ui/sound.py 按 parents[2] 定位，三者在冻结后都落在 sys._MEIPASS 下。
 DATAS = [
     (ROOT / "app" / "ui" / "assets", "app/ui/assets"),
+    (ROOT / "app" / "strings", "app/strings"),
     (ROOT / "sound", "sound"),
 ]
 

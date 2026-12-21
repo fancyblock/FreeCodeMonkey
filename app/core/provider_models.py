@@ -19,6 +19,8 @@ import httpx
 
 from .provider_config import ProviderConfig
 
+from app.i18n import tr
+
 TIMEOUT_SECONDS = 8.0
 
 _OPENAI_BASE = "https://api.openai.com"
@@ -45,7 +47,7 @@ def list_models(config: ProviderConfig) -> list[str]:
     """返回端点声明的模型 id 列表（按名称排序、去重）。"""
     fetcher = _FETCHERS.get(config.type)
     if fetcher is None:
-        raise ModelListError(f"该类型（{config.type}）不支持自动获取模型列表")
+        raise ModelListError(tr("core.provider_models.list_models.1", config.type))
     return fetcher(config.values)
 
 
@@ -53,7 +55,7 @@ def list_models(config: ProviderConfig) -> list[str]:
 def _fetch_openai(values: dict[str, str]) -> list[str]:
     key = values.get("api_key", "").strip()
     if not key:
-        raise ModelListError("请先填写 API Key")
+        raise ModelListError(tr("core.provider_models._fetch_openai.1"))
     headers = {"Authorization": f"Bearer {key}"}
     return _first_success(_openai_urls(_root(values.get("base_url"), _OPENAI_BASE)), headers)
 
@@ -61,7 +63,7 @@ def _fetch_openai(values: dict[str, str]) -> list[str]:
 def _fetch_anthropic(values: dict[str, str]) -> list[str]:
     key = values.get("api_key", "").strip()
     if not key:
-        raise ModelListError("请先填写 API Key")
+        raise ModelListError(tr("core.provider_models._fetch_anthropic.1"))
     headers = {"x-api-key": key, "anthropic-version": _ANTHROPIC_VERSION}
     base = _root(values.get("base_url"), _ANTHROPIC_BASE)
     return _first_success([f"{base}/v1/models?limit=1000"], headers)
@@ -108,7 +110,7 @@ def _first_success(urls: list[str], headers: dict[str, str]) -> list[str]:
             failure = exc
             continue
         return _extract_ids(payload, url)
-    raise failure or ModelListError("没有可用的模型列表端点")
+    raise failure or ModelListError(tr("core.provider_models._first_success.1"))
 
 
 def _get(url: str, headers: dict[str, str]) -> object:
@@ -120,32 +122,32 @@ def _get(url: str, headers: dict[str, str]) -> object:
             follow_redirects=True,
         )
     except httpx.TimeoutException as exc:
-        raise ModelListError(f"请求超时（{TIMEOUT_SECONDS:.0f}s）：{url}") from exc
+        raise ModelListError(tr("core.provider_models._get.1", TIMEOUT_SECONDS, url)) from exc
     except httpx.HTTPError as exc:
-        raise ModelListError(f"无法连接 {url}（{type(exc).__name__}）") from exc
+        raise ModelListError(tr("core.provider_models._get.2", url, type(exc).__name__)) from exc
 
     status = response.status_code
     if status == 404:
-        raise _NotFound(f"{url} 不存在，请确认服务地址是否填写正确")
+        raise _NotFound(tr("core.provider_models._get.3", url))
     if status >= 400:
         raise ModelListError(_status_message(status))
 
     try:
         return response.json()
     except ValueError as exc:
-        raise ModelListError(f"{url} 返回的不是 JSON，这可能不是模型服务地址") from exc
+        raise ModelListError(tr("core.provider_models._get.4", url)) from exc
 
 
 def _status_message(status: int) -> str:
     if status == 401:
-        return "认证失败（401）：API Key 无效或缺失"
+        return tr("core.provider_models._status_message.1")
     if status == 403:
-        return "无权限（403）：该 Key 不能读取模型列表"
+        return tr("core.provider_models._status_message.2")
     if status == 429:
-        return "请求过于频繁（429），请稍后再试"
+        return tr("core.provider_models._status_message.3")
     if status >= 500:
-        return f"服务端错误（HTTP {status}）"
-    return f"请求失败（HTTP {status}）"
+        return tr("core.provider_models._status_message.4", status)
+    return tr("core.provider_models._status_message.5", status)
 
 
 def _extract_ids(payload: object, url: str) -> list[str]:
@@ -154,7 +156,7 @@ def _extract_ids(payload: object, url: str) -> list[str]:
     else:
         rows = payload
     if not isinstance(rows, list):
-        raise ModelListError(f"{url} 的响应里没有模型列表，无法解析")
+        raise ModelListError(tr("core.provider_models._extract_ids.1", url))
 
     ids: list[str] = []
     for row in rows:

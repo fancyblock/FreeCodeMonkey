@@ -29,6 +29,7 @@ from PyQt6.QtWidgets import (
 )
 
 from app.config import Settings
+from app.i18n import tr
 from app.mcp import (
     DEFAULT_TIMEOUT_SECONDS,
     TRANSPORT_HTTP,
@@ -84,84 +85,83 @@ class McpPage(QWidget):
     # ---- 构建 ----
     def _build_ui(self) -> None:
         self._list = QListWidget()
-        self._add_button = QPushButton("添加")
-        self._delete_button = QPushButton("删除")
+        self._add_button = QPushButton(tr("ui.dialogs.mcp_page.McpPage._build_ui.1"))
+        self._delete_button = QPushButton(tr("ui.dialogs.mcp_page.McpPage._build_ui.2"))
         list_buttons = QHBoxLayout()
         list_buttons.addWidget(self._add_button)
         list_buttons.addWidget(self._delete_button)
 
         left = QVBoxLayout()
-        left.addWidget(QLabel("已配置的 MCP Server"))
+        left.addWidget(QLabel(tr("ui.dialogs.mcp_page.McpPage._build_ui.3")))
         left.addWidget(self._list)
         left.addLayout(list_buttons)
 
         self._name_edit = QLineEdit()
-        self._name_edit.setPlaceholderText("例如 filesystem")
+        self._name_edit.setPlaceholderText(tr("ui.dialogs.mcp_page.McpPage._build_ui.4"))
         self._transport_combo = QComboBox()
-        self._transport_combo.addItem("本机子进程（stdio）", TRANSPORT_STDIO)
-        self._transport_combo.addItem("HTTP 地址（Streamable HTTP）", TRANSPORT_HTTP)
+        self._transport_combo.addItem(tr("ui.dialogs.mcp_page.McpPage._build_ui.5"), TRANSPORT_STDIO)
+        self._transport_combo.addItem(tr("ui.dialogs.mcp_page.McpPage._build_ui.6"), TRANSPORT_HTTP)
         self._transport_combo.setToolTip(
-            "stdio 由本应用拉起子进程；HTTP 连接一个已经在运行的端点。"
+            tr("ui.dialogs.mcp_page.McpPage._build_ui.7")
         )
         self._url_edit = QLineEdit()
-        self._url_edit.setPlaceholderText("例如 http://127.0.0.1:8000/mcp")
+        self._url_edit.setPlaceholderText(tr("ui.dialogs.mcp_page.McpPage._build_ui.8"))
         self._url_edit.setToolTip(
-            "只支持内网或自建的无鉴权端点，暂不支持 Bearer token 与 OAuth 授权。"
+            tr("ui.dialogs.mcp_page.McpPage._build_ui.9")
         )
         self._command_edit = QLineEdit()
-        self._command_edit.setPlaceholderText("例如 npx、uvx 或 python")
+        self._command_edit.setPlaceholderText(tr("ui.dialogs.mcp_page.McpPage._build_ui.10"))
         self._args_edit = QPlainTextEdit()
-        self._args_edit.setPlaceholderText("每行一个参数，例如\n-y\n@modelcontextprotocol/server-filesystem\nE:/work")
+        self._args_edit.setPlaceholderText(tr("ui.dialogs.mcp_page.McpPage._build_ui.11"))
         self._args_edit.setFixedHeight(84)
         self._env_edit = QPlainTextEdit()
-        self._env_edit.setPlaceholderText("每行一条 KEY=VALUE，可留空")
+        self._env_edit.setPlaceholderText(tr("ui.dialogs.mcp_page.McpPage._build_ui.12"))
         self._env_edit.setFixedHeight(72)
 
         self._cwd_edit = QLineEdit()
-        self._cwd_edit.setPlaceholderText("留空表示继承应用当前目录")
-        self._browse_button = QPushButton("浏览…")
+        self._cwd_edit.setPlaceholderText(tr("ui.dialogs.mcp_page.McpPage._build_ui.13"))
+        self._browse_button = QPushButton(tr("ui.dialogs.mcp_page.McpPage._build_ui.14"))
         cwd_row = QHBoxLayout()
         cwd_row.addWidget(self._cwd_edit, 1)
         cwd_row.addWidget(self._browse_button)
         cwd_widget = QWidget()
         cwd_widget.setLayout(cwd_row)
 
-        self._auto_check = QCheckBox("该 server 的工具不再逐次确认")
+        self._auto_check = QCheckBox(tr("ui.dialogs.mcp_page.McpPage._build_ui.15"))
         self._auto_check.setToolTip(
-            "开启后这个 server 的调用会直接执行。MCP server 不受工作区路径限制，"
-            "只对完全信任的本机 server 开启。"
+            tr("ui.dialogs.mcp_page.McpPage._build_ui.16")
         )
-        self._enabled_check = QCheckBox("启用（启动时连接）")
+        self._enabled_check = QCheckBox(tr("ui.dialogs.mcp_page.McpPage._build_ui.17"))
         self._timeout_spin = QSpinBox()
         self._timeout_spin.setRange(5, 3600)
-        self._timeout_spin.setSuffix(" 秒")
+        self._timeout_spin.setSuffix(tr("ui.dialogs.mcp_page.McpPage._build_ui.18"))
         self._timeout_spin.setValue(DEFAULT_TIMEOUT_SECONDS)
 
         form = QFormLayout()
-        form.addRow("名称 *", self._name_edit)
-        form.addRow("传输方式", self._transport_combo)
-        form.addRow("启动命令 *", self._command_edit)
-        form.addRow("参数", self._args_edit)
-        form.addRow("环境变量", self._env_edit)
-        form.addRow("工作目录", cwd_widget)
-        form.addRow("server 地址 *", self._url_edit)
+        form.addRow(tr("ui.dialogs.mcp_page.McpPage._build_ui.19"), self._name_edit)
+        form.addRow(tr("ui.dialogs.mcp_page.McpPage._build_ui.20"), self._transport_combo)
+        form.addRow(tr("ui.dialogs.mcp_page.McpPage._build_ui.21"), self._command_edit)
+        form.addRow(tr("ui.dialogs.mcp_page.McpPage._build_ui.22"), self._args_edit)
+        form.addRow(tr("ui.dialogs.mcp_page.McpPage._build_ui.23"), self._env_edit)
+        form.addRow(tr("ui.dialogs.mcp_page.McpPage._build_ui.24"), cwd_widget)
+        form.addRow(tr("ui.dialogs.mcp_page.McpPage._build_ui.25"), self._url_edit)
         form.addRow("", self._enabled_check)
-        form.addRow("审批", self._auto_check)
-        form.addRow("单次超时", self._timeout_spin)
+        form.addRow(tr("ui.dialogs.mcp_page.McpPage._build_ui.26"), self._auto_check)
+        form.addRow(tr("ui.dialogs.mcp_page.McpPage._build_ui.27"), self._timeout_spin)
         self._form = form
 
         self._form_host = QWidget()
         self._form_host.setLayout(form)
         self._apply_transport()
 
-        self._test_button = QPushButton("测试连接")
+        self._test_button = QPushButton(tr("ui.dialogs.mcp_page.McpPage._build_ui.28"))
         self._test_result = QLabel("")
         self._test_result.setWordWrap(True)
         test_row = QHBoxLayout()
         test_row.addWidget(self._test_button)
         test_row.addStretch(1)
 
-        self._hint = QLabel("选一个 server 编辑，或点「添加」新建")
+        self._hint = QLabel(tr("ui.dialogs.mcp_page.McpPage._build_ui.29"))
         self._hint.setWordWrap(True)
 
         right = QVBoxLayout()
@@ -212,10 +212,10 @@ class McpPage(QWidget):
         if config.is_http:
             text += "  [HTTP]"
         if not config.enabled:
-            text += "  [已禁用]"
+            text += tr("ui.dialogs.mcp_page.McpPage._item_text.1")
         status = self._manager.status(config.id)
         if status is not None and status.connected:
-            text += f"  ● {len(status.tools)} 个工具"
+            text += tr("ui.dialogs.mcp_page.McpPage._item_text.2", len(status.tools))
         return text
 
     def _select(self, config_id: str) -> None:
@@ -270,7 +270,7 @@ class McpPage(QWidget):
         self._apply_transport()
         self._form_host.setEnabled(False)
         self._test_button.setEnabled(False)
-        self._hint.setText("点「添加」新建一个 MCP Server 配置")
+        self._hint.setText(tr("ui.dialogs.mcp_page.McpPage._clear_form.1"))
         self._show_result("", state="")
 
     def _commit_form(self) -> None:
@@ -303,12 +303,12 @@ class McpPage(QWidget):
             return
         self._editing_id = config.id
         self._fill_form(config)
-        self._hint.setText(f"正在编辑：{config.label}")
+        self._hint.setText(tr("ui.dialogs.mcp_page.McpPage._on_item_changed.1", config.label))
         self._show_result("", state="")
 
     def _on_add(self) -> None:
         self._commit_form()
-        config = McpServerConfig.create("新 server", "")
+        config = McpServerConfig.create(tr("ui.dialogs.mcp_page.McpPage._on_add.1"), "")
         self._configs.append(config)
         self._editing_id = config.id
         self._load_list()
@@ -327,7 +327,7 @@ class McpPage(QWidget):
 
     def _on_browse(self) -> None:
         start = self._cwd_edit.text().strip()
-        directory = QFileDialog.getExistingDirectory(self, "选择工作目录", start)
+        directory = QFileDialog.getExistingDirectory(self, tr("ui.dialogs.mcp_page.McpPage._on_browse.1"), start)
         if directory:
             self._cwd_edit.setText(directory)
 
@@ -340,11 +340,11 @@ class McpPage(QWidget):
         try:
             config.validate()
         except ValueError as exc:
-            self._show_result(f"配置不完整：{exc}", state="danger")
+            self._show_result(tr("ui.dialogs.mcp_page.McpPage._on_test.1", exc), state="danger")
             return
 
         self._test_button.setDisabled(True)
-        self._show_result("正在连接 server 并读取工具清单…", state="")
+        self._show_result(tr("ui.dialogs.mcp_page.McpPage._on_test.2"), state="")
         handle = run_in_thread(probe_server, config)
         self._active_handles.append(handle)
         handle.worker.result.connect(lambda status: self._on_test_done(status, handle))
@@ -354,18 +354,18 @@ class McpPage(QWidget):
     def _on_test_done(self, status: McpServerStatus, handle) -> None:
         if status.connected:
             names = "、".join(tool.name for tool in status.tools[:6])
-            more = "" if len(status.tools) <= 6 else " 等"
+            more = "" if len(status.tools) <= 6 else tr("ui.dialogs.mcp_page.McpPage._on_test_done.1")
             self._show_result(
-                f"连接成功：{len(status.tools)} 个工具（{names}{more}）",
+                tr("ui.dialogs.mcp_page.McpPage._on_test_done.2", len(status.tools), names, more),
                 state="success",
             )
             self._refresh_current_item()
         else:
-            self._show_result(f"连接失败：{status.error}", state="danger")
+            self._show_result(tr("ui.dialogs.mcp_page.McpPage._on_test_done.3", status.error), state="danger")
         self._finish_test(handle)
 
     def _on_test_failed(self, message: str, handle) -> None:
-        self._show_result(f"测试失败：{message}", state="danger")
+        self._show_result(tr("ui.dialogs.mcp_page.McpPage._on_test_failed.1", message), state="danger")
         self._finish_test(handle)
 
     def _finish_test(self, handle) -> None:
@@ -407,7 +407,7 @@ class McpPage(QWidget):
                 return str(exc)
         names = [config.name.strip().lower() for config in self._configs]
         if len(set(names)) != len(names):
-            return "server 名称不能重复（工具名前缀靠它区分）"
+            return tr("ui.dialogs.mcp_page.McpPage.commit.1")
         self._settings.mcp_servers_json = McpServerStore.dumps(self._configs)
         self._settings.sync()
         return ""

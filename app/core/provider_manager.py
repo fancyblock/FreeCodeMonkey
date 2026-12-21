@@ -9,6 +9,7 @@ from app.config import Settings
 from app.core.provider_config import ProviderConfig, ProviderStore
 from app.core.provider_models import list_models as fetch_model_list
 from app.core.provider_types import get_spec
+from app.i18n import tr
 
 
 class ConnectionError(Exception):
@@ -48,7 +49,7 @@ class ProviderManager:
                 self._providers[index] = config
                 self._persist()
                 return
-        raise ValueError(f"未找到 provider：{config.id}")
+        raise ValueError(tr("core.provider_manager.ProviderManager.update.1", config.id))
 
     def remove(self, provider_id: str) -> None:
         self._providers = [p for p in self._providers if p.id != provider_id]
@@ -116,5 +117,5 @@ class ProviderManager:
             content = "".join(text_parts)
         content = str(content).strip().replace("\n", " ")
         if not content:
-            content = "(空响应)"
+            content = tr("core.provider_manager.ProviderManager.test_connection.1")
         return content[:120]

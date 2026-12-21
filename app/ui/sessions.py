@@ -27,8 +27,9 @@ from langchain_core.messages import BaseMessage, messages_from_dict, messages_to
 from PyQt6.QtCore import QStandardPaths
 
 from app.constants import STORE_DIR_NAME
+from app.i18n import tr
 
-DEFAULT_TITLE = "新会话"
+DEFAULT_TITLE = tr("ui.sessions.1")
 STORE_FILE_NAME = "sessions.json"
 _TITLE_CHARS = 24
 

@@ -25,6 +25,7 @@ from PyQt6.QtWidgets import (
 )
 
 from app.config import Settings
+from app.i18n import tr
 from app.skills import (
     SkillRegistry,
     dump_disabled,
@@ -65,17 +66,16 @@ class SkillsPage(QWidget):
         )
 
         self._list = QListWidget()
-        self._list.setToolTip("勾选=启用；同名时工作区级覆盖用户级")
+        self._list.setToolTip(tr("ui.dialogs.skills_page.SkillsPage._build_ui.1"))
         self._preview = QPlainTextEdit()
         self._preview.setReadOnly(True)
-        self._preview.setPlaceholderText("选中左侧的 skill 查看 SKILL.md 正文")
+        self._preview.setPlaceholderText(tr("ui.dialogs.skills_page.SkillsPage._build_ui.2"))
 
         self._grant_check = QCheckBox(
-            "信任该 skill 的 allowed-tools（授权后声明的工具本轮可免审批）"
+            tr("ui.dialogs.skills_page.SkillsPage._build_ui.3")
         )
         self._grant_check.setToolTip(
-            "这是持久的用户信任开关，默认关闭。allowed-tools 只在用户授权后生效，"
-            "且效果每次提交任务重新计算、不跨轮保留；MCP 工具与 skill 脚本始终要确认。"
+            tr("ui.dialogs.skills_page.SkillsPage._build_ui.4")
         )
         self._grant_check.setEnabled(False)
 
@@ -94,16 +94,15 @@ class SkillsPage(QWidget):
         self._hint = QLabel("")
         self._hint.setWordWrap(True)
 
-        self._rescan_button = QPushButton("重新扫描")
-        self._open_workspace_button = QPushButton("打开工作区目录")
-        self._open_user_button = QPushButton("打开用户级目录")
+        self._rescan_button = QPushButton(tr("ui.dialogs.skills_page.SkillsPage._build_ui.5"))
+        self._open_workspace_button = QPushButton(tr("ui.dialogs.skills_page.SkillsPage._build_ui.6"))
+        self._open_user_button = QPushButton(tr("ui.dialogs.skills_page.SkillsPage._build_ui.7"))
         self._open_workspace_button.setToolTip(
-            "目录不存在时会创建它，方便直接把 skill 包放进去（不会被 git 跟踪）。"
+            tr("ui.dialogs.skills_page.SkillsPage._build_ui.8")
         )
-        self._auto_match = QCheckBox("按关键词自动预选 skill")
+        self._auto_match = QCheckBox(tr("ui.dialogs.skills_page.SkillsPage._build_ui.9"))
         self._auto_match.setToolTip(
-            "开启后：提交任务时若你没有手动勾选任何 skill，会按触发词与描述"
-            "自动预选最多 2 个；预选结果可在输入框的 Skills 菜单里取消。"
+            tr("ui.dialogs.skills_page.SkillsPage._build_ui.10")
         )
         self._auto_match.setChecked(self._settings.skills_auto_match)
         buttons = QHBoxLayout()
@@ -146,11 +145,9 @@ class SkillsPage(QWidget):
         enabled = len(self._registry.enabled)
         total = len(self._registry.skills)
         overridden = self._registry.overridden
-        note = f"；工作区级已覆盖同名用户级：{'、'.join(overridden)}" if overridden else ""
+        note = tr("ui.dialogs.skills_page.SkillsPage._load_list.1", '、'.join(overridden)) if overridden else ""
         self._paths_label.setText(
-            f"工作区：{self._registry.workspace_dir}\n"
-            f"用户级：{self._registry.user_dir}\n"
-            f"共 {total} 个 skill，{enabled} 个启用。同名以工作区级为准{note}。"
+            tr("ui.dialogs.skills_page.SkillsPage._load_list.2", self._registry.workspace_dir, self._registry.user_dir, total, enabled, note)
         )
         self._show_issues()
         if self._list.count() > 0:
@@ -166,8 +163,8 @@ class SkillsPage(QWidget):
             return
         lines = [f"• {issue.path.name}：{issue.reason}" for issue in issues[:8]]
         if len(issues) > 8:
-            lines.append(f"…另有 {len(issues) - 8} 项")
-        self._issues_label.setText("以下目录未能加载：\n" + "\n".join(lines))
+            lines.append(tr("ui.dialogs.skills_page.SkillsPage._show_issues.1", len(issues) - 8))
+        self._issues_label.setText(tr("ui.dialogs.skills_page.SkillsPage._show_issues.2") + "\n".join(lines))
         set_state(self._issues_label, "danger")
         self._issues_label.show()
 
@@ -185,19 +182,12 @@ class SkillsPage(QWidget):
             self._preview.clear()
             self._grant_check.setEnabled(False)
             return
-        triggers_line = f"触发词：{skill.triggers}\n" if skill.triggers else ""
-        allowed = "、".join(skill.allowed_tools) or "（无）"
-        denied = "、".join(skill.disallowed_tools) or "（无）"
-        scripts = "、".join(skill.scripts) or "（无）"
+        triggers_line = tr("ui.dialogs.skills_page.SkillsPage._on_item_changed.1", skill.triggers) if skill.triggers else ""
+        allowed = "、".join(skill.allowed_tools) or tr("ui.dialogs.skills_page.SkillsPage._on_item_changed.2")
+        denied = "、".join(skill.disallowed_tools) or tr("ui.dialogs.skills_page.SkillsPage._on_item_changed.3")
+        scripts = "、".join(skill.scripts) or tr("ui.dialogs.skills_page.SkillsPage._on_item_changed.4")
         self._preview.setPlainText(
-            f"# {skill.name}（{skill.scope_label}）\n"
-            f"描述：{skill.description}\n"
-            f"{triggers_line}"
-            f"allowed-tools：{allowed}\n"
-            f"disallowed-tools：{denied}\n"
-            f"scripts/ 可执行脚本：{scripts}\n"
-            f"文件：{skill.skill_file}\n\n"
-            f"{skill.body}"
+            tr("ui.dialogs.skills_page.SkillsPage._on_item_changed.5", skill.name, skill.scope_label, skill.description, triggers_line, allowed, denied, scripts, skill.skill_file, skill.body)
         )
         # 切换选中项时只同步显示，不要反过来把勾选写进待落盘状态
         self._grant_check.blockSignals(True)
@@ -227,8 +217,7 @@ class SkillsPage(QWidget):
         self._registry.refresh(disabled=self._collect_disabled())
         self._load_list()
         self._hint.setText(
-            f"已重新扫描：{len(self._registry.skills)} 个 skill，"
-            f"{len(self._registry.issues)} 项未能加载。"
+            tr("ui.dialogs.skills_page.SkillsPage._on_rescan.1", len(self._registry.skills), len(self._registry.issues))
         )
         set_state(self._hint, "success")
 
@@ -257,7 +246,7 @@ class SkillsPage(QWidget):
         try:
             path.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
-            self.show_error(f"无法创建目录：{exc}")
+            self.show_error(tr("ui.dialogs.skills_page.SkillsPage._open_dir.1", exc))
             return
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 

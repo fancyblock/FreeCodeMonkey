@@ -13,8 +13,11 @@ from typing import Any
 from PyQt6.QtCore import QObject, pyqtSignal
 
 from app.agent import ApprovalDecision, ApprovalRequest
+from app.i18n import tr
 
 APPROVAL_TIMEOUT_SECONDS = 600
+# 超时失效的原因文案：界面按它判断要不要补一条「已按拒绝处理」的系统消息
+APPROVAL_TIMEOUT_REASON = tr("ui.agent_bridge.approval_timeout_reason")
 
 
 class AgentBridge(QObject):
@@ -43,7 +46,7 @@ class AgentBridge(QObject):
             # 按工具名缓存的「不再询问」对按具体目标逐个确认的工具无效：
             # 否则用户勾一次就会放行本轮所有 skill 的所有脚本。
             if req.allow_remember and req.tool in self._remembered:
-                return ApprovalDecision(allowed=True, reason="本会话已允许该类操作")
+                return ApprovalDecision(allowed=True, reason=tr("ui.agent_bridge.AgentBridge.request.1"))
             signal_done = threading.Event()
             box: dict[str, Any] = {}
             self._pending[req.request_id] = (signal_done, box)
@@ -55,14 +58,14 @@ class AgentBridge(QObject):
             entry = self._pending.pop(req.request_id, None)
         if not finished:
             # 卡片一直没人点：告诉界面把它收起来，免得停在一个早已失效的请求上
-            self.approval_expired.emit(req.request_id, "等待确认超时")
-            return ApprovalDecision(allowed=False, reason="等待确认超时")
+            self.approval_expired.emit(req.request_id, APPROVAL_TIMEOUT_REASON)
+            return ApprovalDecision(allowed=False, reason=APPROVAL_TIMEOUT_REASON)
         if entry is None:
-            return ApprovalDecision(allowed=False, reason="确认请求已失效")
+            return ApprovalDecision(allowed=False, reason=tr("ui.agent_bridge.AgentBridge.request.4"))
 
         decision = box.get("decision")
         if not isinstance(decision, ApprovalDecision):
-            return ApprovalDecision(allowed=False, reason="未收到确认结果")
+            return ApprovalDecision(allowed=False, reason=tr("ui.agent_bridge.AgentBridge.request.5"))
         if decision.allowed and decision.remember and req.allow_remember:
             with self._lock:
                 self._remembered.add(req.tool)
@@ -80,7 +83,7 @@ class AgentBridge(QObject):
         signal_done.set()
 
     # ---- 退出时清理 ----
-    def abort_pending(self, reason: str = "程序正在退出") -> None:
+    def abort_pending(self, reason: str = tr("ui.agent_bridge.AgentBridge.abort_pending.1")) -> None:
         """把还没结论的审批全部判为拒绝，让工作线程能往下走。"""
         with self._lock:
             pending = list(self._pending.items())

@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 
 from app.constants import DEFAULT_CONTEXT_WINDOW
 from app.core.provider_types import get_spec
+from app.i18n import tr
 
 
 @dataclass
@@ -29,7 +30,7 @@ class ProviderConfig:
 
     @property
     def name(self) -> str:
-        return self.values.get("name", "").strip() or "(未命名)"
+        return self.values.get("name", "").strip() or tr("core.provider_config.ProviderConfig.name.1")
 
     @property
     def context_window(self) -> int:
@@ -58,7 +59,7 @@ class ProviderConfig:
         for f in spec.fields:
             # ollama 不需要 API Key，字段元数据中本就不含该字段，无需特殊处理
             if f.required and not self.values.get(f.name, "").strip():
-                raise ValueError(f"[{self.name}] 缺少必填项：{f.label}")
+                raise ValueError(tr("core.provider_config.ProviderConfig.validate.1", self.name, f.label))
 
     def masked(self) -> dict[str, object]:
         """返回脱敏表示，用于日志/调试输出。"""

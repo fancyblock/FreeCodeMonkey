@@ -20,6 +20,7 @@ from app.agent import ApprovalRequest
 from app.agent.usage import APPROXIMATE_MARK, compact_tokens
 from app.core import EffortSupport
 from app.constants import DEFAULT_CONTEXT_WINDOW
+from app.i18n import tr
 from app.skills import Skill
 from app.ui.icons import icon
 from app.ui.theme import context_level, palette, repolish, set_state
@@ -27,30 +28,30 @@ from app.ui.widgets.approval_panel import ApprovalPanel
 from app.ui.widgets.skill_picker import SkillPicker
 
 _MODE_OPTIONS = (
-    ("plan", "Plan", "只读：分析代码并给出修改计划，不改文件也不执行命令"),
-    ("build", "Build", "可写：直接修改代码并执行命令，危险操作会弹窗确认"),
+    ("plan", "Plan", tr("ui.widgets.prompt_input.1")),
+    ("build", "Build", tr("ui.widgets.prompt_input.2")),
 )
 _DEFAULT_MODE = "build"
 
 # 权限档位：默认会在危险操作前停下来问一次；完全访问直接放行，任务不再被打断。
 # 与 mode 正交：Plan 模式本来就只读，档位对它没有实际影响。
 _PERMISSION_OPTIONS = (
-    ("default", "默认权限", "写文件、执行命令、skill 脚本等危险操作先弹确认卡"),
-    ("full", "完全访问", "跳过全部确认卡，工具调用直接执行"),
+    ("default", tr("ui.widgets.prompt_input.3"), tr("ui.widgets.prompt_input.4")),
+    ("full", tr("ui.widgets.prompt_input.5"), tr("ui.widgets.prompt_input.6")),
 )
 _DEFAULT_PERMISSION = "default"
-_PERMISSION_HINT = "控制任务执行时是否停下来征求你的同意"
+_PERMISSION_HINT = tr("ui.widgets.prompt_input.7")
 
 # 推理强度：空串表示不传参数，交给 provider 自己的默认值。
 # 具体能选哪几档由当前模型的能力表决定，见 set_effort_support。
 _EFFORT_OPTIONS = {
-    "": ("默认", "不额外传参数，使用模型默认的推理强度"),
-    "low": ("低", "少花推理 token，响应更快；复杂任务可能想得不够细"),
-    "medium": ("中", "速度与质量折中，适合大多数任务"),
-    "high": ("高", "多花推理 token，优先保证复杂任务的正确性"),
+    "": (tr("ui.widgets.prompt_input.8"), tr("ui.widgets.prompt_input.9")),
+    "low": (tr("ui.widgets.prompt_input.10"), tr("ui.widgets.prompt_input.11")),
+    "medium": (tr("ui.widgets.prompt_input.12"), tr("ui.widgets.prompt_input.13")),
+    "high": (tr("ui.widgets.prompt_input.14"), tr("ui.widgets.prompt_input.15")),
 }
 _DEFAULT_EFFORT = ""
-_EFFORT_HINT = "控制模型花多少力气推理：越高越慢，复杂任务更稳"
+_EFFORT_HINT = tr("ui.widgets.prompt_input.16")
 
 
 def effort_text(effort: str) -> str:
@@ -59,7 +60,7 @@ def effort_text(effort: str) -> str:
     主窗口拿它给队列任务的参数快照拼状态栏文案：队列发送不经过输入框，
     读不到 ``effort_label()``。
     """
-    return _EFFORT_OPTIONS.get(effort, (effort or "默认", ""))[0]
+    return _EFFORT_OPTIONS.get(effort, (effort or tr("ui.widgets.prompt_input.effort_text.1"), ""))[0]
 
 # 还没有任何一轮的用量时的占位，保持标签常驻，避免布局跳动
 _TOKEN_PLACEHOLDER = "—"
@@ -96,7 +97,7 @@ class PromptInput(QWidget):
         self._mode_combo = QComboBox()
         self._permission_combo = QComboBox()
         self._skill_picker = SkillPicker()
-        self._effort_label = QLabel("推理强度：")
+        self._effort_label = QLabel(tr("ui.widgets.prompt_input.PromptInput.__init__.1"))
         self._effort_combo = QComboBox()
         self._context_bar = QProgressBar()
         self._token_label = QLabel()
@@ -109,23 +110,23 @@ class PromptInput(QWidget):
         self._running = False
         # 任务队列启用中：手动发送整体锁住，由队列独占这个会话的推进权
         self._queue_locked = False
-        self._send_button = QPushButton("发送 (Ctrl+Enter)")
+        self._send_button = QPushButton(tr("ui.widgets.prompt_input.PromptInput.__init__.2"))
         self._send_button.setObjectName("primary")
         self._send_button.setIcon(icon("send", palette().on_accent, 14))
-        self._stop_button = QPushButton("停止")
+        self._stop_button = QPushButton(tr("ui.widgets.prompt_input.PromptInput.__init__.3"))
         self._stop_button.setIcon(icon("stop", size=14))
         self._stop_button.setVisible(False)
-        self._new_session_button = QPushButton("新建会话")
+        self._new_session_button = QPushButton(tr("ui.widgets.prompt_input.PromptInput.__init__.4"))
         self._new_session_button.setIcon(icon("plus", size=14))
-        self._new_session_button.setToolTip("开一段新的对话，当前会话会保留在左侧列表里")
+        self._new_session_button.setToolTip(tr("ui.widgets.prompt_input.PromptInput.__init__.5"))
         self._build_ui()
         self._connect_signals()
 
     def _build_ui(self) -> None:
-        self._edit.setPlaceholderText("描述你想让 agent 完成的编程任务…")
+        self._edit.setPlaceholderText(tr("ui.widgets.prompt_input.PromptInput._build_ui.1"))
         self._edit.setMinimumHeight(80)
 
-        self._mode_combo.setToolTip("切换 agent 的工作模式")
+        self._mode_combo.setToolTip(tr("ui.widgets.prompt_input.PromptInput._build_ui.2"))
         for mode, label, tip in _MODE_OPTIONS:
             self._mode_combo.addItem(label, mode)
             self._mode_combo.setItemData(
@@ -160,14 +161,14 @@ class PromptInput(QWidget):
         self._context_bar.setTextVisible(True)
         self._context_bar.setFixedWidth(130)
         self._context_bar.setMaximumHeight(18)
-        self._context_bar.setToolTip("上下文占用：尚无请求")
+        self._context_bar.setToolTip(tr("ui.widgets.prompt_input.PromptInput._build_ui.3"))
 
         # token 标签紧挨在进度条左边：先读「这次花了多少」，再看「窗口还剩多少」
         self._token_label.setProperty("role", "caption")
         self._update_token_label(0, 0, 0, 0, approximate=False)
 
         buttons = QHBoxLayout()
-        buttons.addWidget(QLabel("Agent："))
+        buttons.addWidget(QLabel(tr("ui.widgets.prompt_input.label.agent")))
         buttons.addWidget(self._mode_combo)
         buttons.addWidget(self._permission_combo)
         buttons.addWidget(self._skill_picker)
@@ -228,11 +229,10 @@ class PromptInput(QWidget):
         """一次性的风险确认：跳过弹窗后没有任何兜底，必须让用户明确点「开启」。"""
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Warning)
-        box.setWindowTitle("开启完全访问")
-        box.setText("完全访问会跳过所有确认弹窗。")
+        box.setWindowTitle(tr("ui.widgets.prompt_input.PromptInput._confirm_full_access.1"))
+        box.setText(tr("ui.widgets.prompt_input.PromptInput._confirm_full_access.2"))
         box.setInformativeText(
-            "写文件、执行命令、运行 skill 脚本与 MCP 工具都将直接执行，不再向你确认。\n\n"
-            "确定开启吗？"
+            tr("ui.widgets.prompt_input.PromptInput._confirm_full_access.3")
         )
         box.setStandardButtons(
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel
@@ -240,10 +240,10 @@ class PromptInput(QWidget):
         box.setDefaultButton(QMessageBox.StandardButton.Cancel)
         yes = box.button(QMessageBox.StandardButton.Yes)
         if yes is not None:
-            yes.setText("开启完全访问")
+            yes.setText(tr("ui.widgets.prompt_input.PromptInput._confirm_full_access.4"))
         cancel = box.button(QMessageBox.StandardButton.Cancel)
         if cancel is not None:
-            cancel.setText("取消")
+            cancel.setText(tr("ui.widgets.prompt_input.PromptInput._confirm_full_access.5"))
         return box.exec() == QMessageBox.StandardButton.Yes
 
     def _select_permission(self, mode: str) -> None:
@@ -353,8 +353,7 @@ class PromptInput(QWidget):
         percent = min(100, round(self._used_tokens * 100 / self._window_tokens))
         self._context_bar.setValue(percent)
         self._context_bar.setToolTip(
-            f"上下文占用：约 {self._used_tokens:,} / {self._window_tokens:,} tokens"
-            f"（{percent}%）"
+            tr("ui.widgets.prompt_input.PromptInput.set_context_usage.1", self._used_tokens, self._window_tokens, percent)
         )
         # 只切语义档位，颜色由全局 QSS 的 [level=...] 规则决定
         level = context_level(percent)
@@ -414,14 +413,13 @@ class PromptInput(QWidget):
             round_text = f"↑ {_TOKEN_PLACEHOLDER}  ↓ {_TOKEN_PLACEHOLDER}"
         self._token_label.setText(round_text)
 
-        hint = f"本会话累计：输入 {session_in:,} · 输出 {session_out:,} tokens"
+        hint = tr("ui.widgets.prompt_input.PromptInput._update_token_label.1", session_in, session_out)
         if input_tokens or output_tokens:
             hint = (
-                f"本轮：输入 {input_tokens:,} · 输出 {output_tokens:,} tokens"
-                f"（合计 {input_tokens + output_tokens:,}）\n{hint}"
+                tr("ui.widgets.prompt_input.PromptInput._update_token_label.2", input_tokens, output_tokens, input_tokens + output_tokens, hint)
             )
         if approximate:
-            hint += "\n当前模型未回报用量，数字为按字符估算"
+            hint += tr("ui.widgets.prompt_input.PromptInput._update_token_label.3")
         self._token_label.setToolTip(hint)
 
     # ---- Skills ----
@@ -480,7 +478,7 @@ class PromptInput(QWidget):
         """
         self._queue_locked = locked
         self._edit.setToolTip(
-            "任务队列已启用：手动发送暂不可用，取消「启用」后恢复" if locked else ""
+            tr("ui.widgets.prompt_input.PromptInput.set_queue_locked.1") if locked else ""
         )
         self._apply_input_enabled()
 

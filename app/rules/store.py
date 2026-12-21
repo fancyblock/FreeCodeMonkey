@@ -17,6 +17,8 @@ from .loader import (
     validate_rule_name,
 )
 
+from app.i18n import tr
+
 
 class RuleStoreError(ValueError):
     """规则文件写入失败（名称或内容校验不通过、磁盘错误）。"""
@@ -38,7 +40,7 @@ def _validated_content(content: str) -> str:
     except RuleParseError as exc:
         raise RuleStoreError(str(exc)) from exc
     if not body:
-        raise RuleStoreError("规则正文为空")
+        raise RuleStoreError(tr("rules.store._validated_content.1"))
     return content if content.endswith("\n") else content + "\n"
 
 
@@ -47,12 +49,12 @@ def create_rule(directory: Path | str, name: str, content: str) -> Path:
     path = rule_path(directory, name)
     text = _validated_content(content)
     if path.exists():
-        raise RuleStoreError(f"规则已存在：{path.stem}")
+        raise RuleStoreError(tr("rules.store.create_rule.1", path.stem))
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
     except OSError as exc:
-        raise RuleStoreError(f"无法写入规则文件：{exc}") from exc
+        raise RuleStoreError(tr("rules.store.create_rule.2", exc)) from exc
     return path
 
 
@@ -61,11 +63,11 @@ def save_rule(directory: Path | str, name: str, content: str) -> Path:
     path = rule_path(directory, name)
     text = _validated_content(content)
     if not path.is_file():
-        raise RuleStoreError(f"规则不存在：{path.stem}")
+        raise RuleStoreError(tr("rules.store.save_rule.1", path.stem))
     try:
         path.write_text(text, encoding="utf-8")
     except OSError as exc:
-        raise RuleStoreError(f"无法写入规则文件：{exc}") from exc
+        raise RuleStoreError(tr("rules.store.save_rule.2", exc)) from exc
     return path
 
 
@@ -73,9 +75,9 @@ def delete_rule(directory: Path | str, name: str) -> Path:
     """删除规则文件；文件不存在时抛 RuleStoreError。"""
     path = rule_path(directory, name)
     if not path.is_file():
-        raise RuleStoreError(f"规则不存在：{path.stem}")
+        raise RuleStoreError(tr("rules.store.delete_rule.1", path.stem))
     try:
         path.unlink()
     except OSError as exc:
-        raise RuleStoreError(f"无法删除规则文件：{exc}") from exc
+        raise RuleStoreError(tr("rules.store.delete_rule.2", exc)) from exc
     return path

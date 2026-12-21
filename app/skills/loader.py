@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.constants import APP_NAME, APP_ORG, STORE_DIR_NAME
+from app.i18n import tr
 
 from .permissions import parse_tool_names
 from .scripts import SCRIPT_DIR_NAME, discover_scripts, script_path as _script_path
@@ -94,7 +95,7 @@ class Skill:
 
     @property
     def scope_label(self) -> str:
-        return "工作区" if self.scope == SCOPE_WORKSPACE else "用户级"
+        return tr("skills.loader.Skill.scope_label.1") if self.scope == SCOPE_WORKSPACE else tr("skills.loader.Skill.scope_label.2")
 
     @property
     def has_permissions(self) -> bool:
@@ -133,23 +134,23 @@ class Skill:
         """把模型给的相对路径收敛到 skill 根目录内。"""
         text = (raw or "").strip()
         if not text:
-            raise SkillResourceError("缺少 path 参数")
+            raise SkillResourceError(tr("skills.loader.Skill.resource_path.1"))
         candidate = Path(text)
         if candidate.is_absolute() or candidate.drive or ".." in candidate.parts:
-            raise SkillResourceError(f"资源路径必须是不含 .. 的相对路径：{raw!r}")
+            raise SkillResourceError(tr("skills.loader.Skill.resource_path.2", raw))
         if candidate.suffix.lower() not in TEXT_SUFFIXES:
             raise SkillResourceError(
-                f"不支持读取 {candidate.suffix or '无扩展名'} 文件；只允许文本类资源"
+                tr("skills.loader.Skill.resource_path.3", candidate.suffix or tr("skills.loader.Skill.resource_path.7"))
             )
         base = self.root.resolve()
         try:
             resolved = (base / candidate).resolve()
         except OSError as exc:
-            raise SkillResourceError(f"无法解析路径 {raw!r}：{exc}") from exc
+            raise SkillResourceError(tr("skills.loader.Skill.resource_path.4", raw, exc)) from exc
         if resolved != base and not resolved.is_relative_to(base):
-            raise SkillResourceError(f"资源路径超出 skill 目录：{raw!r}")
+            raise SkillResourceError(tr("skills.loader.Skill.resource_path.5", raw))
         if not resolved.is_file():
-            raise SkillResourceError(f"资源不存在：{raw!r}")
+            raise SkillResourceError(tr("skills.loader.Skill.resource_path.6", raw))
         return resolved
 
     def read_resource(self, raw: str) -> str:
@@ -157,18 +158,18 @@ class Skill:
         path = self.resource_path(raw)
         if path.stat().st_size > MAX_RESOURCE_BYTES:
             raise SkillResourceError(
-                f"资源超过 {MAX_RESOURCE_BYTES // 1024}KB：{raw!r}，请拆分文件"
+                tr("skills.loader.Skill.read_resource.1", MAX_RESOURCE_BYTES // 1024, raw)
             )
         try:
             text = path.read_text(encoding="utf-8-sig")
         except UnicodeDecodeError as exc:
-            raise SkillResourceError(f"资源不是 UTF-8 文本：{raw!r}") from exc
+            raise SkillResourceError(tr("skills.loader.Skill.read_resource.2", raw)) from exc
         except OSError as exc:
-            raise SkillResourceError(f"读取失败：{exc}") from exc
+            raise SkillResourceError(tr("skills.loader.Skill.read_resource.3", exc)) from exc
         if len(text) > MAX_RESOURCE_CHARS:
             text = (
                 text[:MAX_RESOURCE_CHARS].rstrip()
-                + f"\n\n（内容超过 {MAX_RESOURCE_CHARS} 字符，已截断）"
+                + tr("skills.loader.Skill.read_resource.4", MAX_RESOURCE_CHARS)
             )
         return f"# {self.name}/{path.relative_to(self.root.resolve()).as_posix()}\n{text}"
 
@@ -210,14 +211,14 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
     """
     lines = text.lstrip("\ufeff").splitlines()
     if not lines or lines[0].strip() != "---":
-        raise SkillParseError("缺少 YAML frontmatter（首行必须是 ---）")
+        raise SkillParseError(tr("skills.loader.parse_frontmatter.1"))
     end = -1
     for index in range(1, len(lines)):
         if lines[index].strip() in ("---", "..."):
             end = index
             break
     if end < 0:
-        raise SkillParseError("frontmatter 没有结束标记 ---")
+        raise SkillParseError(tr("skills.loader.parse_frontmatter.2"))
 
     meta: dict[str, str] = {}
     folded_key = ""
@@ -269,13 +270,13 @@ def load_skill(directory: Path, scope: str) -> Skill:
     """解析一个 skill 目录；任何结构问题都抛 SkillParseError。"""
     skill_file = directory / SKILL_FILE
     if not skill_file.is_file():
-        raise SkillParseError(f"缺少 {SKILL_FILE}")
+        raise SkillParseError(tr("skills.loader.load_skill.1", SKILL_FILE))
     try:
         raw = skill_file.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError as exc:
-        raise SkillParseError("SKILL.md 不是 UTF-8 文本") from exc
+        raise SkillParseError(tr("skills.loader.load_skill.2")) from exc
     except OSError as exc:
-        raise SkillParseError(f"读取失败：{exc}") from exc
+        raise SkillParseError(tr("skills.loader.load_skill.3", exc)) from exc
 
     meta, body = parse_frontmatter(raw)
     name = meta.get("name", "").strip()
@@ -285,21 +286,21 @@ def load_skill(directory: Path, scope: str) -> Skill:
     allowed_tools = parse_tool_names(meta.get("allowed-tools", ""))
     disallowed_tools = parse_tool_names(meta.get("disallowed-tools", ""))
     if not name:
-        raise SkillParseError("frontmatter 缺少 name")
+        raise SkillParseError(tr("skills.loader.load_skill.4"))
     if not _NAME_PATTERN.match(name):
-        raise SkillParseError(f"name 不合法：{name!r}（只允许小写字母、数字与连字符）")
+        raise SkillParseError(tr("skills.loader.load_skill.5", name))
     if name != directory.name:
-        raise SkillParseError(f"name {name!r} 与目录名 {directory.name!r} 不一致")
+        raise SkillParseError(tr("skills.loader.load_skill.6", name, directory.name))
     if not description:
-        raise SkillParseError("frontmatter 缺少 description")
+        raise SkillParseError(tr("skills.loader.load_skill.7"))
     if not body:
-        raise SkillParseError("SKILL.md 正文为空")
+        raise SkillParseError(tr("skills.loader.load_skill.8"))
 
     truncated = len(body) > MAX_SKILL_CHARS
     if truncated:
         body = (
             body[:MAX_SKILL_CHARS].rstrip()
-            + f"\n\n（正文超过 {MAX_SKILL_CHARS} 字符，已截断）"
+            + tr("skills.loader.load_skill.9", MAX_SKILL_CHARS)
         )
     return Skill(
         name=name,
@@ -330,5 +331,5 @@ def discover_dir(base: Path, scope: str) -> tuple[list[Skill], list[SkillIssue]]
         except SkillParseError as exc:
             issues.append(SkillIssue(path=directory, reason=str(exc)))
         except OSError as exc:  # 权限 / 坏链接：单个目录失败不影响整批
-            issues.append(SkillIssue(path=directory, reason=f"读取失败：{exc}"))
+            issues.append(SkillIssue(path=directory, reason=tr("skills.loader.discover_dir.1", exc)))
     return skills, issues

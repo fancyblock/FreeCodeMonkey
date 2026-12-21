@@ -36,6 +36,7 @@ from app.core import (
     get_spec,
     supports_model_list,
 )
+from app.i18n import tr
 from app.mcp import McpClientManager
 from app.rules import RuleRegistry
 from app.skills import SkillRegistry
@@ -74,7 +75,7 @@ class SettingsDialog(QDialog):
         self._editing_id: str = ""
         self._active_handles: list = []
 
-        self.setWindowTitle("设置")
+        self.setWindowTitle(tr("ui.dialogs.settings_dialog.SettingsDialog.__init__.1"))
         self.setMinimumSize(780, 560)
         self._build_ui()
         self._connect_signals()
@@ -84,14 +85,14 @@ class SettingsDialog(QDialog):
     # ---- 构建 ----
     def _build_ui(self) -> None:
         self._tabs = QTabWidget()
-        self._tabs.addTab(self._build_provider_page(), "LLM Provider")
+        self._tabs.addTab(self._build_provider_page(), tr("ui.dialogs.settings_dialog.tab.provider"))
         self._mcp_page = McpPage(self._settings, self._mcp_manager, self)
-        self._tabs.addTab(self._mcp_page, "MCP Server")
+        self._tabs.addTab(self._mcp_page, tr("ui.dialogs.settings_dialog.tab.mcp"))
         self._skills_page = SkillsPage(self._settings, self._registry, self)
-        self._tabs.addTab(self._skills_page, "Skills")
+        self._tabs.addTab(self._skills_page, tr("ui.dialogs.settings_dialog.tab.skills"))
         self._rules_page = RulesPage(self._settings, self._rules_registry, self)
-        self._tabs.addTab(self._rules_page, "规则")
-        self._tabs.addTab(self._build_appearance_page(), "外观")
+        self._tabs.addTab(self._rules_page, tr("ui.dialogs.settings_dialog.SettingsDialog._build_ui.1"))
+        self._tabs.addTab(self._build_appearance_page(), tr("ui.dialogs.settings_dialog.SettingsDialog._build_ui.2"))
         # 顶栏的 MCP 下拉可以直接落到 MCP 页，省得自己再点一次页签
         index = {"provider": 0, "mcp": 1, "skills": 2, "rules": 3}.get(
             self._initial_page
@@ -99,7 +100,7 @@ class SettingsDialog(QDialog):
         if index:
             self._tabs.setCurrentIndex(index)
 
-        self._done_button = QPushButton("完成")
+        self._done_button = QPushButton(tr("ui.dialogs.settings_dialog.SettingsDialog._build_ui.3"))
         self._done_button.clicked.connect(self.accept)
 
         layout = QVBoxLayout(self)
@@ -109,9 +110,9 @@ class SettingsDialog(QDialog):
     def _build_appearance_page(self) -> QWidget:
         """外观页：选主题模式，切换即预览，完成才落盘。"""
         labels = {
-            THEME_LIGHT: "亮色",
-            THEME_DARK: "暗色",
-            THEME_SYSTEM: "跟随系统",
+            THEME_LIGHT: tr("ui.dialogs.settings_dialog.SettingsDialog._build_appearance_page.1"),
+            THEME_DARK: tr("ui.dialogs.settings_dialog.SettingsDialog._build_appearance_page.2"),
+            THEME_SYSTEM: tr("ui.dialogs.settings_dialog.SettingsDialog._build_appearance_page.3"),
         }
         self._theme_combo = QComboBox()
         for mode in THEME_MODES:
@@ -120,11 +121,11 @@ class SettingsDialog(QDialog):
         self._theme_combo.setCurrentIndex(max(0, index))
 
         hint = QLabel(
-            "切换后立即生效。「跟随系统」会在系统切换深色 / 浅色模式时自动换肤。"
+            tr("ui.dialogs.settings_dialog.SettingsDialog._build_appearance_page.4")
         )
         hint.setWordWrap(True)
         form = QFormLayout()
-        form.addRow("主题", self._theme_combo)
+        form.addRow(tr("ui.dialogs.settings_dialog.SettingsDialog._build_appearance_page.5"), self._theme_combo)
 
         page = QWidget()
         outer = QVBoxLayout(page)
@@ -136,14 +137,14 @@ class SettingsDialog(QDialog):
     def _build_provider_page(self) -> QWidget:
         # 左侧：已保存列表
         self._list = QListWidget()
-        self._add_button = QPushButton("添加")
-        self._delete_button = QPushButton("删除")
+        self._add_button = QPushButton(tr("ui.dialogs.settings_dialog.SettingsDialog._build_provider_page.1"))
+        self._delete_button = QPushButton(tr("ui.dialogs.settings_dialog.SettingsDialog._build_provider_page.2"))
         list_buttons = QHBoxLayout()
         list_buttons.addWidget(self._add_button)
         list_buttons.addWidget(self._delete_button)
 
         left = QVBoxLayout()
-        left.addWidget(QLabel("已保存的配置"))
+        left.addWidget(QLabel(tr("ui.dialogs.settings_dialog.SettingsDialog._build_provider_page.3")))
         left.addWidget(self._list)
         left.addLayout(list_buttons)
 
@@ -153,15 +154,15 @@ class SettingsDialog(QDialog):
             self._type_combo.addItem(spec.label, key)
 
         self._form_layout = QFormLayout()
-        self._hint_label = QLabel("选择或添加一个配置以编辑")
+        self._hint_label = QLabel(tr("ui.dialogs.settings_dialog.SettingsDialog._build_provider_page.4"))
         self._hint_label.setWordWrap(True)
 
-        self._test_button = QPushButton("测试连接")
+        self._test_button = QPushButton(tr("ui.dialogs.settings_dialog.SettingsDialog._build_provider_page.5"))
         self._test_result = QLabel("")
         self._test_result.setWordWrap(True)
 
         right = QVBoxLayout()
-        right.addWidget(QLabel("类型"))
+        right.addWidget(QLabel(tr("ui.dialogs.settings_dialog.SettingsDialog._build_provider_page.6")))
         right.addWidget(self._type_combo)
         right.addLayout(self._form_layout)
         right.addWidget(self._test_button, alignment=Qt.AlignmentFlag.AlignLeft)
@@ -225,8 +226,8 @@ class SettingsDialog(QDialog):
 
     def _build_model_row(self, edit: QLineEdit) -> QWidget:
         """模型输入框 + 拉取按钮（输入框仍是 QLineEdit，便于统一取值）。"""
-        button = QPushButton("获取模型")
-        button.setToolTip("按当前填写的服务地址与 API Key 拉取可用模型")
+        button = QPushButton(tr("ui.dialogs.settings_dialog.SettingsDialog._build_model_row.1"))
+        button.setToolTip(tr("ui.dialogs.settings_dialog.SettingsDialog._build_model_row.2"))
         button.clicked.connect(self._on_fetch_models)
         self._fetch_button = button
 
@@ -251,7 +252,7 @@ class SettingsDialog(QDialog):
     def _clear_form(self) -> None:
         self._clear_form_widgets()
         self._editing_id = ""
-        self._hint_label.setText("点击「添加」创建一个新配置")
+        self._hint_label.setText(tr("ui.dialogs.settings_dialog.SettingsDialog._clear_form.1"))
         self._test_result.setText("")
 
     def _set_form_values(self, config: ProviderConfig) -> None:
@@ -288,7 +289,7 @@ class SettingsDialog(QDialog):
         self._build_form(config.type)
         self._set_form_values(config)
         self._type_combo.setEnabled(False)
-        self._hint_label.setText(f"正在编辑：{config.name}")
+        self._hint_label.setText(tr("ui.dialogs.settings_dialog.SettingsDialog._on_item_changed.1", config.name))
         self._test_result.setText("")
 
     def _on_type_changed(self) -> None:
@@ -303,7 +304,7 @@ class SettingsDialog(QDialog):
         self._editing_id = ""
         self._type_combo.setEnabled(True)
         self._list.setCurrentRow(-1)
-        self._hint_label.setText(f"新建 {get_spec(type_key).label} 配置，填写后点击「完成」保存")
+        self._hint_label.setText(tr("ui.dialogs.settings_dialog.SettingsDialog._on_add.1", get_spec(type_key).label))
         self._test_result.setText("")
 
     def _on_delete(self) -> None:
@@ -325,19 +326,19 @@ class SettingsDialog(QDialog):
         if config is None:
             return
         self._test_button.setDisabled(True)
-        self._test_result.setText("正在验证连接…")
+        self._test_result.setText(tr("ui.dialogs.settings_dialog.SettingsDialog._on_test.1"))
         handle = run_in_thread(self._manager.test_connection, config)
         self._active_handles.append(handle)
         handle.worker.result.connect(lambda text: self._on_test_result(text, handle))
         handle.worker.failed.connect(lambda msg: self._on_test_failed(msg, handle))
 
     def _on_test_result(self, text: str, handle) -> None:
-        self._test_result.setText(f"连接成功。模型回复：{text}")
+        self._test_result.setText(tr("ui.dialogs.settings_dialog.SettingsDialog._on_test_result.1", text))
         set_state(self._test_result, "success")
         self._finish_test(handle)
 
     def _on_test_failed(self, message: str, handle) -> None:
-        self._test_result.setText(f"连接失败：{message}")
+        self._test_result.setText(tr("ui.dialogs.settings_dialog.SettingsDialog._on_test_failed.1", message))
         set_state(self._test_result, "danger")
         self._finish_test(handle)
 
@@ -356,8 +357,8 @@ class SettingsDialog(QDialog):
         config = self._current_config()
         generation = self._form_generation
         button.setDisabled(True)
-        button.setText("获取中…")
-        self._test_result.setText("正在拉取模型列表…")
+        button.setText(tr("ui.dialogs.settings_dialog.SettingsDialog._on_fetch_models.1"))
+        self._test_result.setText(tr("ui.dialogs.settings_dialog.SettingsDialog._on_fetch_models.2"))
         set_state(self._test_result, "")
         handle = run_in_thread(self._manager.list_models, config)
         self._active_handles.append(handle)
@@ -375,10 +376,10 @@ class SettingsDialog(QDialog):
             return
         self._finish_fetch(handle, generation)
         if not models:
-            self._test_result.setText("端点没有返回任何模型")
+            self._test_result.setText(tr("ui.dialogs.settings_dialog.SettingsDialog._on_models.1"))
             set_state(self._test_result, "warning")
             return
-        self._test_result.setText(f"已获取 {len(models)} 个模型，从列表中选择即可填入")
+        self._test_result.setText(tr("ui.dialogs.settings_dialog.SettingsDialog._on_models.2", len(models)))
         set_state(self._test_result, "success")
         self._show_model_menu(models)
 
@@ -387,13 +388,13 @@ class SettingsDialog(QDialog):
             self._finish_fetch(handle, generation)
             return
         self._finish_fetch(handle, generation)
-        self._test_result.setText(f"获取模型失败：{message}")
+        self._test_result.setText(tr("ui.dialogs.settings_dialog.SettingsDialog._on_models_failed.1", message))
         set_state(self._test_result, "danger")
 
     def _finish_fetch(self, handle, generation: int) -> None:
         if generation == self._form_generation and self._fetch_button is not None:
             self._fetch_button.setDisabled(False)
-            self._fetch_button.setText("获取模型")
+            self._fetch_button.setText(tr("ui.dialogs.settings_dialog.SettingsDialog._finish_fetch.1"))
         if handle in self._active_handles:
             self._active_handles.remove(handle)
 
@@ -431,19 +432,19 @@ class SettingsDialog(QDialog):
         error = self._mcp_page.commit()
         if error:
             self._tabs.setCurrentWidget(self._mcp_page)
-            self._mcp_page.show_error(f"请先修正：{error}")
+            self._mcp_page.show_error(tr("ui.dialogs.settings_dialog.SettingsDialog.accept.1", error))
             return
 
         error = self._skills_page.commit()
         if error:
             self._tabs.setCurrentWidget(self._skills_page)
-            self._skills_page.show_error(f"请先修正：{error}")
+            self._skills_page.show_error(tr("ui.dialogs.settings_dialog.SettingsDialog.accept.2", error))
             return
 
         error = self._rules_page.commit()
         if error:
             self._tabs.setCurrentWidget(self._rules_page)
-            self._rules_page.show_error(f"请先修正：{error}")
+            self._rules_page.show_error(tr("ui.dialogs.settings_dialog.SettingsDialog.accept.3", error))
             return
 
         if self._editing_id:
@@ -456,7 +457,7 @@ class SettingsDialog(QDialog):
                     config.validate()
                 except ValueError as exc:
                     self._tabs.setCurrentIndex(0)
-                    self._test_result.setText(f"请完善必填项：{exc}")
+                    self._test_result.setText(tr("ui.dialogs.settings_dialog.SettingsDialog.accept.4", exc))
                     set_state(self._test_result, "danger")
                     return
                 self._manager.add(config)

@@ -24,6 +24,8 @@ import sys
 from pathlib import Path
 from typing import Any, Sequence
 
+from app.i18n import tr
+
 SCRIPT_DIR_NAME = "scripts"
 # 允许执行并列入清单的扩展名；.sh 等在本项目运行的 Windows 上没有固定解释器，
 # 不提供执行能力（仍可作为只读文本留在 skill 目录里）。
@@ -73,28 +75,27 @@ def script_path(skill: Any, raw: str) -> Path:
     """把模型给的脚本相对路径收敛到 ``<skill根>/scripts/`` 内。"""
     text = (raw or "").strip()
     if not text:
-        raise ScriptError("缺少 path 参数")
+        raise ScriptError(tr("skills.scripts.script_path.1"))
     candidate = Path(text)
     if candidate.is_absolute() or candidate.drive or ".." in candidate.parts:
-        raise ScriptError(f"脚本路径必须是不含 .. 的相对路径：{raw!r}")
+        raise ScriptError(tr("skills.scripts.script_path.2", raw))
     if not candidate.parts or candidate.parts[0] != SCRIPT_DIR_NAME:
-        raise ScriptError(f"脚本必须位于 {SCRIPT_DIR_NAME}/ 目录下：{raw!r}")
+        raise ScriptError(tr("skills.scripts.script_path.3", SCRIPT_DIR_NAME, raw))
     if candidate.suffix.lower() not in EXECUTABLE_SUFFIXES:
         raise ScriptError(
-            f"不支持执行 {candidate.suffix or '无扩展名'} 脚本；"
-            "只允许 .py / .cmd / .bat / .ps1"
+            tr("skills.scripts.script_path.4", candidate.suffix or tr("skills.scripts.script_path.9"))
         )
     base = (skill.root / SCRIPT_DIR_NAME).resolve()
     try:
         resolved = (skill.root / candidate).resolve()
     except OSError as exc:
-        raise ScriptError(f"无法解析路径 {raw!r}：{exc}") from exc
+        raise ScriptError(tr("skills.scripts.script_path.5", raw, exc)) from exc
     if not resolved.is_relative_to(base):
-        raise ScriptError(f"脚本路径超出 {SCRIPT_DIR_NAME}/ 目录：{raw!r}")
+        raise ScriptError(tr("skills.scripts.script_path.6", SCRIPT_DIR_NAME, raw))
     if not resolved.is_file():
-        raise ScriptError(f"脚本不存在：{raw!r}")
+        raise ScriptError(tr("skills.scripts.script_path.7", raw))
     if resolved.stat().st_size > MAX_SCRIPT_BYTES:
-        raise ScriptError(f"脚本超过 {MAX_SCRIPT_BYTES // 1024}KB：{raw!r}")
+        raise ScriptError(tr("skills.scripts.script_path.8", MAX_SCRIPT_BYTES // 1024, raw))
     return resolved
 
 
@@ -103,19 +104,18 @@ def validate_args(value: Any) -> list[str]:
     if value is None:
         return []
     if not isinstance(value, (list, tuple)):
-        raise ScriptError("args 必须是字符串数组（不接受拼好的命令行字符串）")
+        raise ScriptError(tr("skills.scripts.validate_args.1"))
     if len(value) > MAX_ARGS:
-        raise ScriptError(f"args 最多 {MAX_ARGS} 项")
+        raise ScriptError(tr("skills.scripts.validate_args.2", MAX_ARGS))
     result: list[str] = []
     for item in value:
         if not isinstance(item, str):
-            raise ScriptError("args 的每一项都必须是字符串")
+            raise ScriptError(tr("skills.scripts.validate_args.3"))
         if len(item) > MAX_ARG_CHARS:
-            raise ScriptError(f"单个参数最长 {MAX_ARG_CHARS} 字符")
+            raise ScriptError(tr("skills.scripts.validate_args.4", MAX_ARG_CHARS))
         if _FORBIDDEN_ARGS.search(item):
             raise ScriptError(
-                "参数含 shell 元字符（& | < > ^ % ! \" ' ` $ ; 等），已拒绝。"
-                "请改用不含这些字符的简单参数。"
+                tr("skills.scripts.validate_args.5")
             )
         result.append(item)
     return result
@@ -133,7 +133,7 @@ def command_for(path: Path, args: Sequence[str]) -> list[str]:
             "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
             "-File", str(path), *args,
         ]
-    raise ScriptError(f"没有为 {suffix} 配置解释器")
+    raise ScriptError(tr("skills.scripts.command_for.1", suffix))
 
 
 def _clamp_timeout(value: Any) -> int:
@@ -150,8 +150,7 @@ def _clip(text: str) -> str:
     head = MAX_OUTPUT_CHARS * 2 // 5
     tail = MAX_OUTPUT_CHARS - head
     return (
-        f"{text[:head]}\n\n...（输出已省略 {len(text) - MAX_OUTPUT_CHARS} 个字符）...\n\n"
-        f"{text[-tail:]}"
+        tr("skills.scripts._clip.1", text[:head], len(text) - MAX_OUTPUT_CHARS, text[-tail:])
     )
 
 
@@ -167,17 +166,17 @@ def run_skill_script(skills: Sequence[Any], args: dict[str, Any], cwd: Path) -> 
     name = str(args.get("skill") or "").strip()
     raw_path = str(args.get("path") or "").strip()
     if not name or not raw_path:
-        return "错误：缺少 skill 或 path 参数"
+        return tr("skills.scripts.run_skill_script.1")
     skill = next((item for item in skills if item.name == name), None)
     if skill is None:
-        return f"错误：skill {name!r} 不存在或已停用"
+        return tr("skills.scripts.run_skill_script.2", name)
 
     try:
         resolved = script_path(skill, raw_path)
         params = validate_args(args.get("args"))
         command = command_for(resolved, params)
     except ScriptError as exc:
-        return f"错误：{exc}"
+        return tr("skills.scripts.run_skill_script.3", exc)
 
     timeout = _clamp_timeout(args.get("timeout"))
     before = _digest(Path(skill.skill_file))
@@ -195,22 +194,21 @@ def run_skill_script(skills: Sequence[Any], args: dict[str, Any], cwd: Path) -> 
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except subprocess.TimeoutExpired:
-        return f"错误：脚本超过 {timeout} 秒未结束，已终止。可显式传更大的 timeout（上限 {MAX_TIMEOUT} 秒）。"
+        return tr("skills.scripts.run_skill_script.4", timeout, MAX_TIMEOUT)
     except OSError as exc:
-        return f"错误：无法执行脚本：{exc}"
+        return tr("skills.scripts.run_skill_script.5", exc)
 
     rel = resolved.relative_to(Path(skill.root).resolve()).as_posix()
     parts = [
         f"# {skill.name}/{rel}",
-        f"退出码：{completed.returncode}",
-        f"--- stdout ---\n{(completed.stdout or '').strip() or '(空)'}",
+        tr("skills.scripts.run_skill_script.6", completed.returncode),
+        f"--- stdout ---\n{(completed.stdout or '').strip() or tr("skills.scripts.run_skill_script.7")}",
     ]
     if (completed.stderr or "").strip():
         parts.append(f"--- stderr ---\n{completed.stderr.strip()}")
     if before and _digest(Path(skill.skill_file)) != before:
         parts.append(
-            "注意：脚本执行期间 SKILL.md 的内容发生了变化。"
-            "skill 正文等同系统提示词，请检查该脚本是否改写了自己的指令。"
+            tr("skills.scripts.run_skill_script.8")
         )
     return _clip("\n".join(parts))
 
@@ -233,7 +231,7 @@ def approval_detail(skills: Sequence[Any]):
         except (ScriptError, OSError, UnicodeDecodeError):
             return "", ""
         if len(source) > 4_000:
-            source = source[:4_000].rstrip() + "\n…（源码过长，已截断）"
-        return str(resolved), f"--- 脚本源码（{resolved.name}）---\n{source}"
+            source = source[:4_000].rstrip() + tr("skills.scripts.approval_detail.hook.1")
+        return str(resolved), tr("skills.scripts.approval_detail.hook.2", resolved.name, source)
 
     return hook

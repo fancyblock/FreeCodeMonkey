@@ -34,6 +34,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from app.i18n import tr
 from app.ui.icons import icon
 from app.ui.sessions import QueuedTask
 from app.ui.theme import palette
@@ -46,13 +47,11 @@ _HEAD_ROLE = Qt.ItemDataRole.UserRole + 4
 _ORDER_ROLE = Qt.ItemDataRole.UserRole + 5
 _SUFFIX_ROLE = Qt.ItemDataRole.UserRole + 6
 
-_HINT = "空闲时自动发送队首；增删改需先暂停队列。"
+_HINT = tr("ui.widgets.task_queue.1")
 _DETAIL = (
-    "队列跟着会话走：每个会话各有一份，切换会话就换成那一轮的任务。\n"
-    "启用后本会话一空闲就发出队首任务并把它移出列表；停止或出错会自动暂停。\n"
-    "任务按添加时的模式与权限快照发送，之后改输入框不会影响已排队的任务。"
+    tr("ui.widgets.task_queue.2")
 )
-_EMPTY_PLACEHOLDER = "（队列为空，在下方添加任务）"
+_EMPTY_PLACEHOLDER = tr("ui.widgets.task_queue.3")
 
 # 添加区输入框：任务描述常要写清上下文，留出足够行数再回车换行
 _EDITOR_HEIGHT = 160
@@ -66,7 +65,7 @@ _BADGE_SIZE = 18
 
 
 def _effort_text(effort: str) -> str:
-    return {"low": "低", "medium": "中", "high": "高"}.get(effort, "")
+    return {"low": tr("ui.widgets.task_queue._effort_text.1"), "medium": tr("ui.widgets.task_queue._effort_text.2"), "high": tr("ui.widgets.task_queue._effort_text.3")}.get(effort, "")
 
 
 def _task_suffix(task: QueuedTask) -> str:
@@ -79,10 +78,10 @@ def _task_suffix(task: QueuedTask) -> str:
     if task.mode == "plan":
         marks.append("Plan")
     if task.permission == "full":
-        marks.append("完全访问")
+        marks.append(tr("ui.widgets.task_queue._task_suffix.1"))
     effort = _effort_text(task.effort)
     if effort:
-        marks.append(f"强度 {effort}")
+        marks.append(tr("ui.widgets.task_queue._task_suffix.2", effort))
     return " · ".join(marks)
 
 
@@ -90,14 +89,14 @@ def task_tooltip(task: QueuedTask) -> str:
     """悬停提示：全文 + 生效参数，栏窄时靠它看完整内容。"""
     lines = [" ".join(task.text.split())]
     detail = [
-        "Plan 模式（只读）" if task.mode == "plan" else "Build 模式",
-        "完全访问（不弹确认卡）" if task.permission == "full" else "默认权限",
+        tr("ui.widgets.task_queue.task_tooltip.1") if task.mode == "plan" else tr("ui.widgets.task_queue.task_tooltip.2"),
+        tr("ui.widgets.task_queue.task_tooltip.3") if task.permission == "full" else tr("ui.widgets.task_queue.task_tooltip.4"),
     ]
     effort = _effort_text(task.effort)
     if effort:
-        detail.append(f"推理强度 {effort}")
-    lines.append("参数快照：" + " · ".join(detail))
-    lines.append("自动发送时使用以上参数，不随输入框后续改动而变")
+        detail.append(tr("ui.widgets.task_queue.task_tooltip.5", effort))
+    lines.append(tr("ui.widgets.task_queue.task_tooltip.6") + " · ".join(detail))
+    lines.append(tr("ui.widgets.task_queue.task_tooltip.7"))
     return "\n".join(lines)
 
 
@@ -297,7 +296,7 @@ class TaskQueuePanel(QWidget):
 
     # ---- 构建 ----
     def _build_ui(self) -> None:
-        title = QLabel("任务队列")
+        title = QLabel(tr("ui.widgets.task_queue.TaskQueuePanel._build_ui.1"))
         title.setProperty("role", "section")
         title.setToolTip(_DETAIL)
 
@@ -324,24 +323,24 @@ class TaskQueuePanel(QWidget):
         self._list.viewport().setMouseTracking(True)
         # 卡片全部自绘：圆角底、序号徽标、两行描述与参数行都在 delegate 里
         self._list.setItemDelegate(_TaskCardDelegate(self._list))
-        self._list.setToolTip("双击编辑，右键删除；启用状态下只读")
+        self._list.setToolTip(tr("ui.widgets.task_queue.TaskQueuePanel._build_ui.2"))
         self._list.itemDoubleClicked.connect(self._on_double_clicked)
         self._list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._list.customContextMenuRequested.connect(self._open_context_menu)
 
         self._editor = QPlainTextEdit()
-        self._editor.setPlaceholderText("添加待执行任务…")
+        self._editor.setPlaceholderText(tr("ui.widgets.task_queue.TaskQueuePanel._build_ui.3"))
         self._editor.setFixedHeight(_EDITOR_HEIGHT)
-        self._edit_button = QPushButton("添加到队列")
+        self._edit_button = QPushButton(tr("ui.widgets.task_queue.TaskQueuePanel._build_ui.4"))
         self._edit_button.setIcon(icon("plus", size=14))
-        self._edit_button.setToolTip("把这段描述排到队尾；参数按当前输入框的档位记录")
+        self._edit_button.setToolTip(tr("ui.widgets.task_queue.TaskQueuePanel._build_ui.5"))
         # 不走 clicked 的 checked 参数：这里只想要一次无参调用
         self._edit_button.clicked.connect(lambda: self._submit_editor())
 
         # 清空是破坏性动作：红字描边放在最下面，点下去还要过一次确认
-        self._clear_button = QPushButton("清空队列")
+        self._clear_button = QPushButton(tr("ui.widgets.task_queue.TaskQueuePanel._build_ui.6"))
         self._clear_button.setObjectName("danger")
-        self._clear_button.setToolTip("删除全部待执行任务")
+        self._clear_button.setToolTip(tr("ui.widgets.task_queue.TaskQueuePanel._build_ui.7"))
         self._clear_button.clicked.connect(self._on_clear_clicked)
 
         self._summary = QLabel()
@@ -427,11 +426,10 @@ class TaskQueuePanel(QWidget):
         """破坏性动作的确认：默认按钮是「取消」，误按一次回车不会清空队列。"""
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Warning)
-        box.setWindowTitle("清空队列")
-        box.setText(f"删除全部 {count} 个待执行任务？")
+        box.setWindowTitle(tr("ui.widgets.task_queue.TaskQueuePanel._confirm_clear.1"))
+        box.setText(tr("ui.widgets.task_queue.TaskQueuePanel._confirm_clear.2", count))
         box.setInformativeText(
-            "清空后无法撤销，需要重新逐条添加。\n\n"
-            "只清空排队中的任务；已经在执行的那一轮不受影响。"
+            tr("ui.widgets.task_queue.TaskQueuePanel._confirm_clear.3")
         )
         box.setStandardButtons(
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel
@@ -439,10 +437,10 @@ class TaskQueuePanel(QWidget):
         box.setDefaultButton(QMessageBox.StandardButton.Cancel)
         yes = box.button(QMessageBox.StandardButton.Yes)
         if yes is not None:
-            yes.setText("清空")
+            yes.setText(tr("ui.widgets.task_queue.TaskQueuePanel._confirm_clear.4"))
         cancel = box.button(QMessageBox.StandardButton.Cancel)
         if cancel is not None:
-            cancel.setText("取消")
+            cancel.setText(tr("ui.widgets.task_queue.TaskQueuePanel._confirm_clear.5"))
         return box.exec() == QMessageBox.StandardButton.Yes
 
     def _sync_toggle(self) -> None:
@@ -456,14 +454,14 @@ class TaskQueuePanel(QWidget):
         self._toggle_button.setChecked(self._enabled)
         self._toggle_button.blockSignals(False)
         if self._enabled:
-            self._toggle_button.setText("暂停队列")
+            self._toggle_button.setText(tr("ui.widgets.task_queue.TaskQueuePanel._sync_toggle.1"))
             self._toggle_button.setToolTip(
-                "队列正在自动推进：点一下暂停，剩余任务原样保留，不会丢"
+                tr("ui.widgets.task_queue.TaskQueuePanel._sync_toggle.2")
             )
         else:
-            self._toggle_button.setText("启用队列")
+            self._toggle_button.setText(tr("ui.widgets.task_queue.TaskQueuePanel._sync_toggle.3"))
             self._toggle_button.setToolTip(
-                "启用后，本会话空闲时自动发送队首任务；随时可以暂停，暂停不会丢任务"
+                tr("ui.widgets.task_queue.TaskQueuePanel._sync_toggle.4")
             )
 
     def _apply_mode(self) -> None:
@@ -474,17 +472,17 @@ class TaskQueuePanel(QWidget):
         # 清空和增删改同一道约束：运行中不许动列表。空队列时也没什么可清
         self._clear_button.setEnabled(editable and bool(self._tasks))
         if self._enabled:
-            self._clear_button.setToolTip("队列正在运行，先点「暂停队列」才能清空")
+            self._clear_button.setToolTip(tr("ui.widgets.task_queue.TaskQueuePanel._apply_mode.1"))
         elif not self._tasks:
-            self._clear_button.setToolTip("队列里还没有任务")
+            self._clear_button.setToolTip(tr("ui.widgets.task_queue.TaskQueuePanel._apply_mode.2"))
         else:
             self._clear_button.setToolTip(
-                f"删除全部 {len(self._tasks)} 个待执行任务（会先确认）"
+                tr("ui.widgets.task_queue.TaskQueuePanel._apply_mode.3", len(self._tasks))
             )
         self._list.setToolTip(
-            "队列已启用：正在按顺序自动发送，先点「暂停队列」才能增删改"
+            tr("ui.widgets.task_queue.TaskQueuePanel._apply_mode.4")
             if self._enabled
-            else "双击编辑，右键删除"
+            else tr("ui.widgets.task_queue.TaskQueuePanel._apply_mode.5")
         )
         self._refresh_head()
         self._sync_toggle()
@@ -526,7 +524,7 @@ class TaskQueuePanel(QWidget):
         if task is None or self._enabled:
             return
         text, ok = QInputDialog.getMultiLineText(
-            self, "编辑任务", "任务内容（参数快照保持不变）：", task.text
+            self, tr("ui.widgets.task_queue.TaskQueuePanel._request_edit.1"), tr("ui.widgets.task_queue.TaskQueuePanel._request_edit.2"), task.text
         )
         if ok:
             self.apply_edit(task_id, text)
@@ -539,13 +537,13 @@ class TaskQueuePanel(QWidget):
         if not task_id:
             return
         menu = QMenu(self)
-        edit_action = menu.addAction("编辑…")
-        delete_action = menu.addAction("删除")
+        edit_action = menu.addAction(tr("ui.widgets.task_queue.TaskQueuePanel._open_context_menu.1"))
+        delete_action = menu.addAction(tr("ui.widgets.task_queue.TaskQueuePanel._open_context_menu.2"))
         # 只置灰、不禁用整个菜单：置灰本身就是「先暂停队列」的提示
         edit_action.setEnabled(not self._enabled)
         delete_action.setEnabled(not self._enabled)
         if self._enabled:
-            hint = menu.addAction("队列已启用，先点「暂停队列」才能修改")
+            hint = menu.addAction(tr("ui.widgets.task_queue.TaskQueuePanel._open_context_menu.3"))
             hint.setEnabled(False)
             menu.insertAction(edit_action, hint)
             menu.insertSeparator(edit_action)
@@ -587,9 +585,9 @@ class TaskQueuePanel(QWidget):
 
     def _update_summary(self) -> None:
         if not self._tasks:
-            head = "运行中 · 队列为空" if self._enabled else "已暂停 · 队列为空"
+            head = tr("ui.widgets.task_queue.TaskQueuePanel._update_summary.1") if self._enabled else tr("ui.widgets.task_queue.TaskQueuePanel._update_summary.2")
         elif self._enabled:
-            head = f"运行中 · 剩 {len(self._tasks)} 个待执行"
+            head = tr("ui.widgets.task_queue.TaskQueuePanel._update_summary.3", len(self._tasks))
         else:
-            head = f"已暂停 · {len(self._tasks)} 个等待启用"
+            head = tr("ui.widgets.task_queue.TaskQueuePanel._update_summary.4", len(self._tasks))
         self._summary.setText(head + "\n" + _HINT)

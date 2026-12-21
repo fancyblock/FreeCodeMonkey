@@ -10,6 +10,7 @@ from PyQt6.QtGui import QColor, QTextCharFormat, QTextCursor, QTextOption
 from PyQt6.QtWidgets import QTextBrowser, QTextEdit, QWidget
 
 from app.agent.changes import DELETED, MODIFIED, NEW, as_change
+from app.i18n import tr
 from app.ui.theme import palette, theme_signals
 
 # HTML 片段里只能用字体栈字符串，QFont 下发不到富文本片段
@@ -42,7 +43,7 @@ def _block(text: str, max_lines: int = 8, max_cols: int = 180) -> str:
     lines = text.splitlines()
     shown = [line[:max_cols] for line in lines[:max_lines]]
     if len(lines) > max_lines:
-        shown.append(f"...（还有 {len(lines) - max_lines} 行）")
+        shown.append(tr("ui.widgets.chat_view._block.1", len(lines) - max_lines))
     return _escape("\n".join(shown))
 
 
@@ -61,7 +62,7 @@ class ChatView(QTextBrowser):
         self.document().setDefaultTextOption(option)
         self.document().setDocumentMargin(16)
         # 空状态用 placeholder：不会写进文档，清空后 toPlainText() 仍为空
-        self.setPlaceholderText("描述你想让 agent 完成的编程任务，按 Ctrl+Enter 发送…")
+        self.setPlaceholderText(tr("ui.widgets.chat_view.ChatView.__init__.1"))
         # 每条消息在文档里的字符区间：标记名 → (起始位置, 结束位置)
         self._marks: dict[str, tuple[int, int]] = {}
         self._seq = 0
@@ -92,7 +93,7 @@ class ChatView(QTextBrowser):
         tokens = palette()
         escaped = _escape(content).replace("\n", "<br>")
         is_user = role == "user"
-        label = "你" if is_user else "助手"
+        label = tr("ui.widgets.chat_view.ChatView.append_message.1") if is_user else tr("ui.widgets.chat_view.ChatView.append_message.2")
         head = (
             f'<span style="color:{tokens.accent if is_user else tokens.success};'
             f'font-weight:600;">{label}</span>'
@@ -150,15 +151,13 @@ class ChatView(QTextBrowser):
         tokens = palette()
         html = [
             '<div style="margin:10px 0 2px 20px;font-size:12px;line-height:165%;">',
-            f'<span style="color:{tokens.text_faint};">'
-            f"本轮文件修改 · {len(items)} 个文件</span>",
+            tr("ui.widgets.chat_view.ChatView.append_changes.1", tokens.text_faint, len(items)),
         ]
         for change in items[:MAX_CHANGE_ROWS]:
             html.append(self._change_row(change, tokens))
         if len(items) > MAX_CHANGE_ROWS:
             html.append(
-                f'<br><span style="color:{tokens.text_faint};">'
-                f"…还有 {len(items) - MAX_CHANGE_ROWS} 个文件</span>"
+                tr("ui.widgets.chat_view.ChatView.append_changes.2", tokens.text_faint, len(items) - MAX_CHANGE_ROWS)
             )
         html.append("</div>")
         self.append("".join(html))
@@ -171,8 +170,7 @@ class ChatView(QTextBrowser):
         detail = ""
         if change.kind == NEW and change.added:
             detail = (
-                f'<span style="color:{tokens.text_faint};">'
-                f"新增 {change.added} 行</span>"
+                tr("ui.widgets.chat_view.ChatView._change_row.1", tokens.text_faint, change.added)
             )
         elif change.kind == MODIFIED and (change.added or change.removed):
             detail = (
@@ -180,7 +178,7 @@ class ChatView(QTextBrowser):
                 f'<span style="color:{tokens.danger};">−{change.removed}</span>'
             )
         elif change.kind == DELETED:
-            detail = f'<span style="color:{tokens.text_faint};">已删除</span>'
+            detail = tr("ui.widgets.chat_view.ChatView._change_row.2", tokens.text_faint)
 
         return (
             f'<br><span style="color:{color};">{_CHANGE_SIGN.get(change.kind, "·")}</span>'

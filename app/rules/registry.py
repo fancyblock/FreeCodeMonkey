@@ -18,6 +18,7 @@ import json
 from pathlib import Path
 
 from app.constants import STORE_DIR_NAME
+from app.i18n import tr
 
 from .loader import (
     MAX_RULES_CHARS,
@@ -34,14 +35,10 @@ from .loader import (
 MAX_RULES = 50  # 最多加载多少条启用规则；超出部分不加载并在段落里说明
 
 RULES_HEADER = (
-    "# 项目规则\n\n"
-    f"以下规则来自项目目录 `{STORE_DIR_NAME}/{RULES_DIR_NAME}/`，是本项目的约定，必须遵守；"
-    "与当轮用户指令冲突时，以用户指令为准。"
+    tr("rules.registry.1", STORE_DIR_NAME, RULES_DIR_NAME)
 )
 GLOBAL_RULES_HEADER = (
-    "# 全局规则\n\n"
-    "以下是用户级全局规则，对所有工作区生效，必须遵守；"
-    "与项目规则或当轮用户指令冲突时，以项目规则和用户指令为准。"
+    tr("rules.registry.2")
 )
 
 
@@ -199,5 +196,5 @@ class RuleRegistry:
             return ""
         text = "\n\n".join(sections)
         if skipped:
-            text += f"\n\n（另有 {skipped} 条启用的规则因超出总长度上限未加载）"
+            text += tr("rules.registry.RuleRegistry.rules_text.1", skipped)
         return text

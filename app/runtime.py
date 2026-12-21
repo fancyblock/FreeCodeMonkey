@@ -23,6 +23,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from app.i18n import tr
+
 _APP_ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -130,7 +132,7 @@ def _write_log(message: str) -> None:
 def _install_excepthook() -> None:
     def hook(exc_type: type[BaseException], exc: BaseException, tb: Any) -> None:
         text = "".join(traceback.format_exception(exc_type, exc, tb))
-        _write_log(f"未捕获异常：\n{text}")
+        _write_log(tr("runtime._install_excepthook.hook.1", text))
         _show_crash_dialog(exc_type, exc, text)
 
     sys.excepthook = hook
@@ -149,9 +151,9 @@ def _show_crash_dialog(
 
     box = QMessageBox()
     box.setIcon(QMessageBox.Icon.Critical)
-    box.setWindowTitle("FreeCodeMonkey 出错了")
+    box.setWindowTitle(tr("runtime._show_crash_dialog.1"))
     box.setText(f"{exc_type.__name__}: {exc}")
-    box.setInformativeText(f"详细信息已写入日志：\n{LOG_FILE}")
+    box.setInformativeText(tr("runtime._show_crash_dialog.2", LOG_FILE))
     box.setDetailedText(text)
     box.exec()
 

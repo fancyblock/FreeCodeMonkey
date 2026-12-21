@@ -33,6 +33,7 @@ from PyQt6.QtWidgets import (
 )
 
 from app.config import Settings
+from app.i18n import tr
 from app.rules import (
     SCOPE_PROJECT,
     SCOPE_USER,
@@ -70,10 +71,10 @@ class RulesPage(QWidget):
     # ---- 构建 ----
     def _build_ui(self) -> None:
         self._scope_combo = QComboBox()
-        self._scope_combo.addItem("项目规则（当前工作区）", SCOPE_PROJECT)
-        self._scope_combo.addItem("全局规则（所有工作区）", SCOPE_USER)
+        self._scope_combo.addItem(tr("ui.dialogs.rules_page.RulesPage._build_ui.1"), SCOPE_PROJECT)
+        self._scope_combo.addItem(tr("ui.dialogs.rules_page.RulesPage._build_ui.2"), SCOPE_USER)
         scope_row = QHBoxLayout()
-        scope_row.addWidget(QLabel("范围"))
+        scope_row.addWidget(QLabel(tr("ui.dialogs.rules_page.RulesPage._build_ui.3")))
         scope_row.addWidget(self._scope_combo)
         scope_row.addStretch(1)
 
@@ -85,13 +86,12 @@ class RulesPage(QWidget):
 
         self._list = QListWidget()
         self._list.setToolTip(
-            "勾选=启用：启用中的规则每轮任务开始时注入 system prompt"
+            tr("ui.dialogs.rules_page.RulesPage._build_ui.4")
         )
 
         self._editor = QPlainTextEdit()
         self._editor.setPlaceholderText(
-            "选中左侧的规则查看或编辑；修改后点「保存」。\n"
-            "保存后下一轮任务生效，当前正在运行的轮次不受影响。"
+            tr("ui.dialogs.rules_page.RulesPage._build_ui.5")
         )
 
         self._issues_label = QLabel()
@@ -101,16 +101,16 @@ class RulesPage(QWidget):
         self._hint = QLabel("")
         self._hint.setWordWrap(True)
 
-        self._new_button = QPushButton("新建")
-        self._new_button.setToolTip("在当前范围的规则目录里新建一条规则（目录不存在会自动创建）")
-        self._save_button = QPushButton("保存")
-        self._save_button.setToolTip("把编辑器里的内容写回规则文件")
-        self._delete_button = QPushButton("删除")
-        self._delete_button.setToolTip("删除当前范围的规则文件（会先确认）")
-        self._rescan_button = QPushButton("重新扫描")
-        self._open_dir_button = QPushButton("打开规则目录")
+        self._new_button = QPushButton(tr("ui.dialogs.rules_page.RulesPage._build_ui.6"))
+        self._new_button.setToolTip(tr("ui.dialogs.rules_page.RulesPage._build_ui.7"))
+        self._save_button = QPushButton(tr("ui.dialogs.rules_page.RulesPage._build_ui.8"))
+        self._save_button.setToolTip(tr("ui.dialogs.rules_page.RulesPage._build_ui.9"))
+        self._delete_button = QPushButton(tr("ui.dialogs.rules_page.RulesPage._build_ui.10"))
+        self._delete_button.setToolTip(tr("ui.dialogs.rules_page.RulesPage._build_ui.11"))
+        self._rescan_button = QPushButton(tr("ui.dialogs.rules_page.RulesPage._build_ui.12"))
+        self._open_dir_button = QPushButton(tr("ui.dialogs.rules_page.RulesPage._build_ui.13"))
         self._open_dir_button.setToolTip(
-            "打开当前范围的规则目录；目录不存在时会创建它，方便直接放 .md 规则文件。"
+            tr("ui.dialogs.rules_page.RulesPage._build_ui.14")
         )
 
         columns = QHBoxLayout()
@@ -228,15 +228,14 @@ class RulesPage(QWidget):
             shadowed = self._scope == SCOPE_USER and rule.name in overridden
             label = rule.name + (f"  — {rule.description}" if rule.description else "")
             if shadowed:
-                label += "  — 已被项目同名规则覆盖"
+                label += tr("ui.dialogs.rules_page.RulesPage._load_list.1")
             item = QListWidgetItem(label)
             item.setData(Qt.ItemDataRole.UserRole, rule.name)
             if shadowed:
                 # QListWidgetItem 默认带 ItemIsUserCheckable，必须显式去掉
                 item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
                 item.setToolTip(
-                    f"全局规则 {rule.name} 被项目里的同名规则覆盖，不会加载；"
-                    "切到「项目规则」范围可查看同名规则。"
+                    tr("ui.dialogs.rules_page.RulesPage._load_list.2", rule.name)
                 )
             else:
                 item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
@@ -265,13 +264,12 @@ class RulesPage(QWidget):
                 if r.name not in overridden_set and r.name not in self._registry.disabled
             )
             lines = [
-                f"全局规则目录：{self._registry.user_dir}"
-                f"（{len(rules)} 条规则，{enabled} 条启用）",
-                "启用的全局规则对所有工作区生效，在每轮任务开始时注入 system prompt。",
+                tr("ui.dialogs.rules_page.RulesPage._load_list.3", self._registry.user_dir, len(rules), enabled),
+                tr("ui.dialogs.rules_page.RulesPage._load_list.4"),
             ]
             if overridden:
                 lines.append(
-                    "同名覆盖（项目规则优先）：" + "、".join(self._registry.overridden)
+                    tr("ui.dialogs.rules_page.RulesPage._load_list.5") + "、".join(self._registry.overridden)
                 )
         else:
             rules = self._registry.rules_for(SCOPE_PROJECT)
@@ -279,9 +277,8 @@ class RulesPage(QWidget):
                 1 for r in rules if r.name not in self._registry.disabled
             )
             lines = [
-                f"项目规则目录：{self._registry.workspace_dir}"
-                f"（{len(rules)} 条规则，{enabled} 条启用）",
-                "启用的项目规则在每轮任务开始时注入 system prompt；同名的全局规则会被项目规则覆盖。",
+                tr("ui.dialogs.rules_page.RulesPage._load_list.6", self._registry.workspace_dir, len(rules), enabled),
+                tr("ui.dialogs.rules_page.RulesPage._load_list.7"),
             ]
         self._paths_label.setText("\n".join(lines))
         self._show_issues()
@@ -299,12 +296,12 @@ class RulesPage(QWidget):
             self._issues_label.hide()
             return
         lines = [
-            f"• {'全局 ' if issue.scope == SCOPE_USER else ''}{issue.path.name}：{issue.reason}"
+            f"• {tr("ui.dialogs.rules_page.RulesPage._show_issues.1") if issue.scope == SCOPE_USER else ''}{issue.path.name}：{issue.reason}"
             for issue in issues[:8]
         ]
         if len(issues) > 8:
-            lines.append(f"…另有 {len(issues) - 8} 项")
-        self._issues_label.setText("以下规则文件未能加载：\n" + "\n".join(lines))
+            lines.append(tr("ui.dialogs.rules_page.RulesPage._show_issues.2", len(issues) - 8))
+        self._issues_label.setText(tr("ui.dialogs.rules_page.RulesPage._show_issues.3") + "\n".join(lines))
         set_state(self._issues_label, "danger")
         self._issues_label.show()
 
@@ -325,7 +322,7 @@ class RulesPage(QWidget):
             text = rule.path.read_text(encoding="utf-8-sig")
         except OSError as exc:
             self._editor.clear()
-            self.show_error(f"读取规则失败：{exc}")
+            self.show_error(tr("ui.dialogs.rules_page.RulesPage._show_current.1", exc))
             self._set_actions_enabled(False)
             return
         self._editor.setPlainText(text)
@@ -351,34 +348,32 @@ class RulesPage(QWidget):
     def _on_new(self) -> None:
         name, ok = QInputDialog.getText(
             self,
-            "新建全局规则" if self._scope == SCOPE_USER else "新建项目规则",
-            "规则名（文件名，不含 .md）：",
+            tr("ui.dialogs.rules_page.RulesPage._on_new.1") if self._scope == SCOPE_USER else tr("ui.dialogs.rules_page.RulesPage._on_new.2"),
+            tr("ui.dialogs.rules_page.RulesPage._on_new.3"),
         )
         if not ok:
             return
         try:
             clean = validate_rule_name(name)
         except ValueError as exc:
-            self.show_error(f"无法新建规则：{exc}")
+            self.show_error(tr("ui.dialogs.rules_page.RulesPage._on_new.4", exc))
             return
         if self._scope == SCOPE_USER:
             template = (
-                f"# {clean}\n\n"
-                "- 在这里写全局约定（对所有工作区生效）：个人编码偏好、提交信息格式等。\n"
+                tr("ui.dialogs.rules_page.RulesPage._on_new.5", clean)
             )
         else:
             template = (
-                f"# {clean}\n\n"
-                "- 在这里写项目约定：编码规范、目录约定、验证方式等。\n"
+                tr("ui.dialogs.rules_page.RulesPage._on_new.6", clean)
             )
         try:
             path = create_rule(self._current_dir(), clean, template)
         except ValueError as exc:
-            self.show_error(f"无法新建规则：{exc}")
+            self.show_error(tr("ui.dialogs.rules_page.RulesPage._on_new.7", exc))
             return
         self._registry.refresh()
         self._after_change(
-            path.stem, f"已新建规则 {path.stem}；编辑内容后点「保存」写入文件。"
+            path.stem, tr("ui.dialogs.rules_page.RulesPage._on_new.8", path.stem)
         )
         self._editor.setFocus()
 
@@ -391,21 +386,21 @@ class RulesPage(QWidget):
         try:
             save_rule(self._current_dir(), name, content)
         except ValueError as exc:
-            self.show_error(f"保存失败：{exc}")
+            self.show_error(tr("ui.dialogs.rules_page.RulesPage._on_save.1", exc))
             return
         self._registry.refresh()
-        self._after_change(name, f"已保存规则 {name}，下一轮任务生效。")
+        self._after_change(name, tr("ui.dialogs.rules_page.RulesPage._on_save.2", name))
 
     @pyqtSlot()
     def _on_delete(self) -> None:
         name = self._current_name()
         if not name:
             return
-        scope_label = "全局规则" if self._scope == SCOPE_USER else "项目规则"
+        scope_label = tr("ui.dialogs.rules_page.RulesPage._on_delete.1") if self._scope == SCOPE_USER else tr("ui.dialogs.rules_page.RulesPage._on_delete.2")
         answer = QMessageBox.question(
             self,
-            "删除规则",
-            f"确定删除规则 {name}.md 吗？这会删掉{scope_label}目录里的规则文件。",
+            tr("ui.dialogs.rules_page.RulesPage._on_delete.3"),
+            tr("ui.dialogs.rules_page.RulesPage._on_delete.4", name, scope_label),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -414,14 +409,14 @@ class RulesPage(QWidget):
         try:
             delete_rule(self._current_dir(), name)
         except ValueError as exc:
-            self.show_error(f"删除失败：{exc}")
+            self.show_error(tr("ui.dialogs.rules_page.RulesPage._on_delete.5", exc))
             return
         pending = self._pending_checks()
         pending.pop(name, None)
         self._pending[self._scope] = pending
         self._registry.refresh()
         self._load_list(prefer="", pending=pending)
-        self._hint.setText(f"已删除规则 {name}。")
+        self._hint.setText(tr("ui.dialogs.rules_page.RulesPage._on_delete.6", name))
         set_state(self._hint, "success")
 
     @pyqtSlot()
@@ -430,8 +425,7 @@ class RulesPage(QWidget):
         self._registry.refresh(disabled=self._collect_disabled())
         self._load_list(prefer=self._current_name())
         self._hint.setText(
-            f"已重新扫描：{len(self._registry.rules)} 条规则，"
-            f"{len(self._registry.issues)} 项未能加载。"
+            tr("ui.dialogs.rules_page.RulesPage._on_rescan.1", len(self._registry.rules), len(self._registry.issues))
         )
         set_state(self._hint, "success")
 
@@ -456,7 +450,7 @@ class RulesPage(QWidget):
         try:
             path.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
-            self.show_error(f"无法创建目录：{exc}")
+            self.show_error(tr("ui.dialogs.rules_page.RulesPage._on_open_dir.1", exc))
             return
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 

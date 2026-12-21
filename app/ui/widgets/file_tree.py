@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import (
 )
 
 from app.agent.tools import SKIP_DIRS
+from app.i18n import tr
 from app.ui.icons import icon
 
 # 单个目录最多渲染多少条；病态目录不应该让界面卡住
@@ -46,14 +47,14 @@ class FileTree(QWidget):
 
     # ---- 构建 ----
     def _build_ui(self) -> None:
-        title = QLabel("文件")
+        title = QLabel(tr("ui.widgets.file_tree.FileTree._build_ui.1"))
         title.setProperty("role", "section")
 
         self._refresh_button = QPushButton()
         self._refresh_button.setObjectName("icon")
         self._refresh_button.setIcon(icon("refresh", size=14))
         self._refresh_button.setFixedSize(24, 24)
-        self._refresh_button.setToolTip("重新读取文件树")
+        self._refresh_button.setToolTip(tr("ui.widgets.file_tree.FileTree._build_ui.2"))
 
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
@@ -111,7 +112,7 @@ class FileTree(QWidget):
         if root is None:
             return
         if not root.is_dir():
-            broken = QTreeWidgetItem([f"（工作区不可用：{root}）"])
+            broken = QTreeWidgetItem([tr("ui.widgets.file_tree.FileTree._rebuild.1", root)])
             broken.setFlags(Qt.ItemFlag.NoItemFlags)
             self._tree.addTopLevelItem(broken)
             return
@@ -156,7 +157,7 @@ class FileTree(QWidget):
                 path.iterdir(), key=lambda p: (p.is_file(), p.name.lower())
             )
         except OSError as exc:
-            item.addChild(self._notice(f"（无法读取：{exc}）"))
+            item.addChild(self._notice(tr("ui.widgets.file_tree.FileTree._on_item_expanded.1", exc)))
             self._hide_indicator(item)
             return
 
@@ -179,7 +180,7 @@ class FileTree(QWidget):
                 item.addChild(self._make_file_item(entry))
 
         if hidden:
-            item.addChild(self._notice(f"… 还有 {hidden} 项未显示"))
+            item.addChild(self._notice(tr("ui.widgets.file_tree.FileTree._on_item_expanded.2", hidden)))
         if shown == 0:
             self._hide_indicator(item)
 

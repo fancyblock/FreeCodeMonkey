@@ -19,6 +19,8 @@ import concurrent.futures
 import threading
 from typing import Awaitable, Callable, TypeVar
 
+from app.i18n import tr
+
 _T = TypeVar("_T")
 
 # 循环启动的最长等待：超过这个时间说明线程根本没跑起来
@@ -62,7 +64,7 @@ class AsyncBridge:
             if self._thread.is_alive():
                 # 上一个循环还卡在某个 await 上：再起一条线程会出现两个循环，
                 # 宁可报错让调用方决定，也不要制造难查的竞态。
-                raise BridgeError("上一个异步循环尚未退出，无法重新启动")
+                raise BridgeError(tr("mcp.bridge.AsyncBridge.start.1"))
             # 线程已经结束：清掉旧状态，按全新实例处理
             self._thread = None
             self._loop = None
@@ -73,7 +75,7 @@ class AsyncBridge:
         self._thread = threading.Thread(target=self._run, name=self._name, daemon=True)
         self._thread.start()
         if not self._ready.wait(timeout):
-            raise BridgeError(f"异步循环在 {timeout:.0f} 秒内未就绪")
+            raise BridgeError(tr("mcp.bridge.AsyncBridge.start.2", timeout))
 
     def shutdown(self, timeout: float = 10.0) -> bool:
         """让 supervisor 退出并回收线程。返回线程是否真的结束了。
@@ -145,18 +147,18 @@ class AsyncBridge:
         """
         loop, queue = self._loop, self._queue
         if loop is None or queue is None or self._closed:
-            raise BridgeError("异步桥接未启动或已关闭")
+            raise BridgeError(tr("mcp.bridge.AsyncBridge.submit.1"))
 
         future: concurrent.futures.Future = concurrent.futures.Future()
         try:
             loop.call_soon_threadsafe(queue.put_nowait, (factory, future))
         except RuntimeError as exc:
-            raise BridgeError(f"无法投递任务：{exc}") from exc
+            raise BridgeError(tr("mcp.bridge.AsyncBridge.submit.2", exc)) from exc
 
         try:
             return future.result(timeout)
         except concurrent.futures.TimeoutError as exc:
             future.cancel()
             raise BridgeTimeout(
-                f"等待 MCP 响应超过 {timeout:.0f} 秒" if timeout else "等待 MCP 响应超时"
+                tr("mcp.bridge.AsyncBridge.submit.3", timeout) if timeout else tr("mcp.bridge.AsyncBridge.submit.4")
             ) from exc

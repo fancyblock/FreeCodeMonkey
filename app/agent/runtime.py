@@ -24,6 +24,7 @@ from langchain_core.messages import (
 )
 
 from app.constants import DEFAULT_CONTEXT_WINDOW
+from app.i18n import tr
 from app.skills.permissions import SkillPolicy
 
 from . import events as E
@@ -47,7 +48,7 @@ CONTEXT_CHARS_PER_TOKEN_WORST = 2
 CONTEXT_CHAR_CEILING = CONTEXT_TOKEN_BUDGET * CONTEXT_CHARS_PER_TOKEN_WORST
 # 字符只用于兜底裁剪的保留量，不参与预算判定。
 COMPACT_KEEP_CHARS = 4_000
-COMPACT_PLACEHOLDER = "（早前工具输出已省略"
+COMPACT_PLACEHOLDER = tr("agent.runtime.1")
 
 
 def content_text(content: Any) -> str:
@@ -132,7 +133,7 @@ def budget_for_window(window_tokens: int, ratio: float = CONTEXT_BUDGET_RATIO) -
 
 
 def _placeholder(size: int) -> str:
-    return f"{COMPACT_PLACEHOLDER}：原 {size} 字符。需要时请重新调用相应工具。）"
+    return tr("agent.runtime._placeholder.1", COMPACT_PLACEHOLDER, size)
 
 
 def _clip_middle(text: str, limit: int = COMPACT_KEEP_CHARS) -> str:
@@ -142,7 +143,7 @@ def _clip_middle(text: str, limit: int = COMPACT_KEEP_CHARS) -> str:
     head = limit * 2 // 5
     tail = limit - head
     removed = len(text) - limit
-    return f"{text[:head]}\n\n...（已省略 {removed} 个字符）...\n\n{text[-tail:]}"
+    return tr("agent.runtime._clip_middle.1", text[:head], removed, text[-tail:])
 
 
 def compact_messages(
@@ -225,7 +226,7 @@ def compact_messages(
 
 
 def _is_error(result: str) -> bool:
-    return result.startswith(("错误：", "工具执行异常："))
+    return result.startswith((tr("agent.runtime._is_error.1"), tr("agent.runtime._is_error.2")))
 
 
 def summarize_call(tool_name: str, args: dict[str, Any]) -> str:
@@ -253,10 +254,10 @@ def summarize_call(tool_name: str, args: dict[str, Any]) -> str:
         old = args.get("old_string")
         new = args.get("new_string")
         if old == "":
-            return f"{path} · 新建文件"
+            return tr("agent.runtime.summarize_call.1", path)
         old_lines = len(str(old).splitlines())
         new_lines = len(str(new).splitlines())
-        return f"{path} · {old_lines} 行 → {new_lines} 行"
+        return tr("agent.runtime.summarize_call.2", path, old_lines, new_lines)
     if tool_name == "outline":
         path = str(args.get("path") or ".")
         return f"{path} · depth={args.get('depth') or 1}"
@@ -294,7 +295,7 @@ class AgentRuntime:
         project_rules: str = "",
     ) -> None:
         if mode not in PROMPTS:
-            raise ValueError(f"未知的 agent 模式：{mode}，可选：{'、'.join(PROMPTS)}")
+            raise ValueError(tr("agent.runtime.AgentRuntime.__init__.1", mode, '、'.join(PROMPTS)))
         self._model = model
         self._workspace = workspace
         self._approval = approval
@@ -398,10 +399,10 @@ class AgentRuntime:
         try:
             for step in range(1, self._max_steps + 1):
                 if self._cancelled:
-                    emit(AgentEvent(E.ERROR, step=step, text="任务已被用户停止", ok=False))
+                    emit(AgentEvent(E.ERROR, step=step, text=tr("agent.runtime.AgentRuntime.run.1"), ok=False))
                     return messages[1:]
 
-                emit(AgentEvent(E.STEP, step=step, text=f"第 {step} 步"))
+                emit(AgentEvent(E.STEP, step=step, text=tr("agent.runtime.AgentRuntime.run.2", step)))
 
                 # 每步调用模型前按 token 预算压缩旧工具输出，字符上限兜底估算低估
                 messages = compact_messages(
@@ -423,7 +424,7 @@ class AgentRuntime:
                 try:
                     reply = bound.invoke(messages)
                 except Exception as exc:  # noqa: BLE001 - 网络/鉴权/超时都归为一类
-                    raise RuntimeError(f"模型调用失败：{type(exc).__name__}: {exc}") from exc
+                    raise RuntimeError(tr("agent.runtime.AgentRuntime.run.3", type(exc).__name__, exc)) from exc
 
                 if not isinstance(reply, AIMessage):
                     reply = AIMessage(content=str(reply))
@@ -434,7 +435,7 @@ class AgentRuntime:
                 tool_calls = list(getattr(reply, "tool_calls", None) or [])
 
                 if not tool_calls:
-                    emit(AgentEvent(E.DONE, step=step, text=text or "（模型返回了空回复）"))
+                    emit(AgentEvent(E.DONE, step=step, text=text or tr("agent.runtime.AgentRuntime.run.4")))
                     return messages[1:]
 
                 if text.strip():
@@ -442,7 +443,7 @@ class AgentRuntime:
 
                 for call in tool_calls:
                     if self._cancelled:
-                        emit(AgentEvent(E.ERROR, step=step, text="任务已被用户停止", ok=False))
+                        emit(AgentEvent(E.ERROR, step=step, text=tr("agent.runtime.AgentRuntime.run.5"), ok=False))
                         return messages[1:]
                     self._handle_call(call, step, messages, emit)
 
@@ -450,7 +451,7 @@ class AgentRuntime:
                 AgentEvent(
                     E.ERROR,
                     step=self._max_steps,
-                    text=f"已达到最大步数 {self._max_steps}，任务可能未完成。可以补充要求后重新发送。",
+                    text=tr("agent.runtime.AgentRuntime.run.6", self._max_steps),
                     ok=False,
                 )
             )
@@ -464,11 +465,10 @@ class AgentRuntime:
             return self._model.bind_tools(self._workspace.schemas())
         except NotImplementedError as exc:
             raise RuntimeError(
-                "当前模型不支持工具调用（bind_tools 未实现）。"
-                "请换成支持 function calling 的模型，例如 claude-sonnet、gpt-4o、deepseek-chat。"
+                tr("agent.runtime.AgentRuntime._bind_tools.1")
             ) from exc
         except Exception as exc:  # noqa: BLE001 - provider 校验失败也要能看懂
-            raise RuntimeError(f"注册工具失败：{type(exc).__name__}: {exc}") from exc
+            raise RuntimeError(tr("agent.runtime.AgentRuntime._bind_tools.2", type(exc).__name__, exc)) from exc
 
     def _handle_call(
         self,
@@ -489,11 +489,10 @@ class AgentRuntime:
         policy = self._skill_policy
         if tool is None:
             available = "、".join(t.name for t in self._workspace.tools())
-            result = f"错误：工具 {name} 不存在。可用工具：{available}"
+            result = tr("agent.runtime.AgentRuntime._handle_call.1", name, available)
         elif self._mode == "plan" and tool.requires_approval:
             result = (
-                "错误：Plan 模式只读，不能修改文件或执行命令。"
-                "请把修改计划交给用户，由用户切到 Build 模式执行。"
+                tr("agent.runtime.AgentRuntime._handle_call.2")
             )
         elif policy is not None and policy.is_denied(name):
             # 运行时拦截：模型自行 use_skill 激活的 skill，schema 已绑定，
@@ -504,11 +503,11 @@ class AgentRuntime:
             if not preapproved:
                 decision = self._ask(name, args)
                 if not decision.allowed:
-                    reason = decision.reason or "用户未说明原因"
+                    reason = decision.reason or tr("agent.runtime.AgentRuntime._handle_call.3")
                     emit(AgentEvent(E.DENIED, step=step, tool=name, args=args, text=reason, ok=False))
                     messages.append(
                         ToolMessage(
-                            content=f"用户拒绝执行该操作（{reason}）。不要原样重试，先说明意图或换方案。",
+                            content=tr("agent.runtime.AgentRuntime._handle_call.4", reason),
                             tool_call_id=call_id,
                             name=name,
                         )
@@ -596,4 +595,4 @@ class AgentRuntime:
         try:
             return self._approval.request(request)
         except Exception as exc:  # noqa: BLE001 - 审批通道异常一律按拒绝处理
-            return ApprovalDecision(allowed=False, reason=f"审批通道异常：{exc}")
+            return ApprovalDecision(allowed=False, reason=tr("agent.runtime.AgentRuntime._ask.1", exc))

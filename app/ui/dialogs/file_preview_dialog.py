@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
 )
 
 from app.agent.tools import MAX_FILE_BYTES, ToolError, Workspace
+from app.i18n import tr
 from app.ui.theme import mono_font
 
 MAX_PREVIEW_LINES = 2000
@@ -33,7 +34,7 @@ class FilePreviewDialog(QDialog):
 
     def __init__(self, root: Path, rel_path: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle(f"预览 · {rel_path}")
+        self.setWindowTitle(tr("ui.dialogs.file_preview_dialog.FilePreviewDialog.__init__.1", rel_path))
         self.resize(760, 640)
 
         self._caption = QLabel()
@@ -74,12 +75,12 @@ def read_preview(root: Path, rel_path: str, caption: QLabel | None = None) -> st
     try:
         path = Workspace(root, read_only=True).resolve(rel_path)
     except (ValueError, ToolError) as exc:
-        set_caption("无法打开该文件")
+        set_caption(tr("ui.dialogs.file_preview_dialog.read_preview.1"))
         return str(exc)
 
     if path.is_dir():
-        set_caption("无法打开该文件")
-        return f"{rel_path} 是目录，无法按文件预览。"
+        set_caption(tr("ui.dialogs.file_preview_dialog.read_preview.2"))
+        return tr("ui.dialogs.file_preview_dialog.read_preview.3", rel_path)
 
     try:
         size = path.stat().st_size
@@ -87,10 +88,10 @@ def read_preview(root: Path, rel_path: str, caption: QLabel | None = None) -> st
             raw = handle.read(MAX_FILE_BYTES)
             clipped_bytes = bool(handle.read(1))
     except OSError as exc:
-        set_caption("无法打开该文件")
-        return f"读取失败：{exc}"
+        set_caption(tr("ui.dialogs.file_preview_dialog.read_preview.4"))
+        return tr("ui.dialogs.file_preview_dialog.read_preview.5", exc)
 
-    binary_message = "该文件不是 UTF-8 文本（可能是二进制），无法预览。"
+    binary_message = tr("ui.dialogs.file_preview_dialog.read_preview.6")
     if b"\x00" in raw:
         set_caption(f"{rel_path} · {_format_size(size)}")
         return binary_message
@@ -107,15 +108,15 @@ def read_preview(root: Path, rel_path: str, caption: QLabel | None = None) -> st
     shown = lines[:MAX_PREVIEW_LINES]
 
     if caption is not None:
-        parts = [rel_path, _format_size(size), f"共 {total} 行", "只读快照"]
+        parts = [rel_path, _format_size(size), tr("ui.dialogs.file_preview_dialog.read_preview.7", total), tr("ui.dialogs.file_preview_dialog.read_preview.8")]
         if clipped_bytes:
-            parts.append(f"文件大于 {_format_size(MAX_FILE_BYTES)}，只读取了开头部分")
+            parts.append(tr("ui.dialogs.file_preview_dialog.read_preview.9", _format_size(MAX_FILE_BYTES)))
         if total > MAX_PREVIEW_LINES:
-            parts.append(f"仅显示前 {MAX_PREVIEW_LINES} 行")
+            parts.append(tr("ui.dialogs.file_preview_dialog.read_preview.10", MAX_PREVIEW_LINES))
         caption.setText(" · ".join(parts))
 
     if total == 0:
-        return "（空文件）"
+        return tr("ui.dialogs.file_preview_dialog.read_preview.11")
     return "\n".join(
         f"{number:>5}\t{line}" for number, line in enumerate(shown, start=1)
     )

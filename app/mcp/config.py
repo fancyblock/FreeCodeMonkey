@@ -19,6 +19,8 @@ import re
 import uuid
 from dataclasses import dataclass, field
 
+from app.i18n import tr
+
 DEFAULT_TIMEOUT_SECONDS = 120
 MIN_TIMEOUT_SECONDS = 5
 MAX_TIMEOUT_SECONDS = 3600
@@ -119,7 +121,7 @@ class McpServerConfig:
         for value in (self.name, self.command, self.url):
             if value.strip():
                 return value.strip()
-        return "(未命名)"
+        return tr("mcp.config.McpServerConfig.label.1")
 
     @property
     def is_http(self) -> bool:
@@ -133,19 +135,18 @@ class McpServerConfig:
     def validate(self) -> None:
         """保存前的校验。只检查结构性问题，不验证端点是否真的可达。"""
         if not self.name.strip():
-            raise ValueError("server 名称不能为空")
+            raise ValueError(tr("mcp.config.McpServerConfig.validate.1"))
         if self.is_http:
             target = self.url.strip()
             if not target:
-                raise ValueError(f"[{self.label}] 缺少 server 地址")
+                raise ValueError(tr("mcp.config.McpServerConfig.validate.2", self.label))
             if not _URL_PATTERN.match(target):
                 raise ValueError(
-                    f"[{self.label}] 地址需以 http:// 或 https:// 开头，例如 "
-                    "http://127.0.0.1:8000/mcp"
+                    tr("mcp.config.McpServerConfig.validate.3", self.label)
                 )
             return
         if not self.command.strip():
-            raise ValueError(f"[{self.label}] 缺少启动命令")
+            raise ValueError(tr("mcp.config.McpServerConfig.validate.4", self.label))
 
     def to_dict(self) -> dict[str, object]:
         return {

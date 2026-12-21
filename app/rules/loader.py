@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.constants import APP_NAME, APP_ORG, STORE_DIR_NAME
+from app.i18n import tr
 
 RULES_DIR_NAME = "rules"
 SCOPE_PROJECT = "project"
@@ -85,10 +86,10 @@ def validate_rule_name(name: str) -> str:
     if text.lower().endswith(RULE_SUFFIX):
         text = text[: -len(RULE_SUFFIX)]
     if not text:
-        raise RuleNameError("规则名不能为空")
+        raise RuleNameError(tr("rules.loader.validate_rule_name.1"))
     if not _NAME_PATTERN.match(text):
         raise RuleNameError(
-            f"规则名不合法：{name!r}（只允许字母、数字、中文、连字符与下划线，1–{MAX_NAME_CHARS} 个字符，不含空格与路径分隔符）"
+            tr("rules.loader.validate_rule_name.2", name, MAX_NAME_CHARS)
         )
     return text
 
@@ -110,7 +111,7 @@ def parse_rule_text(text: str) -> tuple[dict[str, str], str]:
             end = index
             break
     if end < 0:
-        raise RuleParseError("frontmatter 缺少结束标记 ---")
+        raise RuleParseError(tr("rules.loader.parse_rule_text.1"))
 
     meta: dict[str, str] = {}
     for line in lines[1:end]:
@@ -132,19 +133,19 @@ def load_rule(path: Path, scope: str = SCOPE_PROJECT) -> Rule:
     try:
         raw = path.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError as exc:
-        raise RuleParseError("规则文件不是 UTF-8 文本") from exc
+        raise RuleParseError(tr("rules.loader.load_rule.1")) from exc
     except OSError as exc:
-        raise RuleParseError(f"读取失败：{exc}") from exc
+        raise RuleParseError(tr("rules.loader.load_rule.2", exc)) from exc
 
     meta, body = parse_rule_text(raw)
     description = meta.get("description", "").strip()[:MAX_DESCRIPTION_CHARS]
     if not body:
-        raise RuleParseError("规则正文为空")
+        raise RuleParseError(tr("rules.loader.load_rule.3"))
     truncated = len(body) > MAX_RULE_CHARS
     if truncated:
         body = (
             body[:MAX_RULE_CHARS].rstrip()
-            + f"\n\n（正文超过 {MAX_RULE_CHARS} 字符，已截断）"
+            + tr("rules.loader.load_rule.4", MAX_RULE_CHARS)
         )
     return Rule(
         name=path.stem,
@@ -175,6 +176,6 @@ def discover_rules(
             issues.append(RuleIssue(path=path, reason=str(exc), scope=scope))
         except OSError as exc:  # 权限 / 坏链接：单个文件失败不影响整批
             issues.append(
-                RuleIssue(path=path, reason=f"读取失败：{exc}", scope=scope)
+                RuleIssue(path=path, reason=tr("rules.loader.discover_rules.1", exc), scope=scope)
             )
     return rules, issues

@@ -15,6 +15,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from app.i18n import tr
+
 _PREVIEW_CHARS = 22
 
 
@@ -30,7 +32,7 @@ class PromptList(QWidget):
         self._connect_signals()
 
     def _build_ui(self) -> None:
-        title = QLabel("提示词")
+        title = QLabel(tr("ui.widgets.prompt_list.PromptList._build_ui.1"))
         title.setProperty("role", "section")
 
         # 宽度交给外层分栏决定：用户拉宽左列时这里应该跟着变宽

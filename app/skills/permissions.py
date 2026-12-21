@@ -22,6 +22,8 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Any, Iterable
 
+from app.i18n import tr
+
 if TYPE_CHECKING:  # 避免 loader.py ↔ permissions.py 的运行时循环
     from .loader import Skill
 
@@ -170,9 +172,7 @@ class SkillPolicy:
 
     def denied_reason(self, name: str) -> str:
         return (
-            f"错误：本轮激活的 skill 禁止使用工具 {name}。"
-            "请换用其它工具完成，或先在「编辑 → 设置 → Skills」调整该 skill 的 "
-            "disallowed-tools 声明。不要原样重试。"
+            tr("skills.permissions.SkillPolicy.denied_reason.1", name)
         )
 
     # ---- 内部 ----
@@ -222,16 +222,14 @@ class SkillPolicy:
         if ungranted:
             notes.append(
                 "skill " + "、".join(ungranted)
-                + " 声明了 allowed-tools，但未在设置里授权，本轮不生效；"
-                "如需免审批请在「编辑 → 设置 → Skills」勾选信任。"
+                + tr("skills.permissions.SkillPolicy._recompute.1")
             )
         if grantable and not self._preapproved and any(s.allowed_tools for s in grantable):
             notes.append(
-                "本轮多个 skill 的 allowed-tools 范围不相交，预授权为空："
-                "写文件与执行命令仍需逐次确认，只读工具不受影响。"
+                tr("skills.permissions.SkillPolicy._recompute.2")
             )
         if self._denied:
-            notes.append("本轮已被 skill 禁用的工具：" + "、".join(sorted(self._denied)))
+            notes.append(tr("skills.permissions.SkillPolicy._recompute.3") + "、".join(sorted(self._denied)))
         self._notes = notes
 
 

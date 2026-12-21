@@ -15,6 +15,8 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_ollama import ChatOllama
 from langchain_openai import ChatOpenAI
 
+from app.i18n import tr
+
 
 @dataclass(frozen=True)
 class FieldSpec:
@@ -101,15 +103,15 @@ def _ollama_factory(values: dict[str, str], effort: str = "") -> BaseChatModel:
 PROVIDER_TYPES: dict[str, ProviderTypeSpec] = {
     "openai_compatible": ProviderTypeSpec(
         key="openai_compatible",
-        label="OpenAI 兼容接口",
+        label=tr("core.provider_types.1"),
         fields=(
-            FieldSpec("name", "名称", placeholder="例如：DeepSeek"),
+            FieldSpec("name", tr("core.provider_types.2"), placeholder=tr("core.provider_types.3")),
             FieldSpec("base_url", "Base URL", required=False,
                       placeholder="https://api.deepseek.com/v1"),
             FieldSpec("api_key", "API Key", secret=True,
                       placeholder="sk-..."),
-            FieldSpec("model", "模型", placeholder="deepseek-chat"),
-            FieldSpec("context_window", "上下文窗口（tokens）", required=False,
+            FieldSpec("model", tr("core.provider_types.4"), placeholder="deepseek-chat"),
+            FieldSpec("context_window", tr("core.provider_types.5"), required=False,
                       default="128000", placeholder="128000"),
         ),
         model_factory=_openai_factory,
@@ -118,26 +120,26 @@ PROVIDER_TYPES: dict[str, ProviderTypeSpec] = {
         key="anthropic",
         label="Anthropic (Claude)",
         fields=(
-            FieldSpec("name", "名称", placeholder="例如：Claude"),
+            FieldSpec("name", tr("core.provider_types.6"), placeholder=tr("core.provider_types.7")),
             FieldSpec("api_key", "API Key", secret=True,
                       placeholder="sk-ant-..."),
-            FieldSpec("model", "模型", placeholder="claude-sonnet-4-5"),
-            FieldSpec("context_window", "上下文窗口（tokens）", required=False,
+            FieldSpec("model", tr("core.provider_types.8"), placeholder="claude-sonnet-4-5"),
+            FieldSpec("context_window", tr("core.provider_types.9"), required=False,
                       default="200000", placeholder="200000"),
         ),
         model_factory=_anthropic_factory,
     ),
     "ollama": ProviderTypeSpec(
         key="ollama",
-        label="Ollama（本地）",
+        label=tr("core.provider_types.10"),
         supports_effort=False,
         fields=(
-            FieldSpec("name", "名称", placeholder="例如：本地 Ollama"),
-            FieldSpec("base_url", "服务地址", required=False,
+            FieldSpec("name", tr("core.provider_types.11"), placeholder=tr("core.provider_types.12")),
+            FieldSpec("base_url", tr("core.provider_types.13"), required=False,
                       default="http://localhost:11434",
                       placeholder="http://localhost:11434"),
-            FieldSpec("model", "模型", placeholder="qwen2.5-coder"),
-            FieldSpec("context_window", "上下文窗口（tokens）", required=False,
+            FieldSpec("model", tr("core.provider_types.14"), placeholder="qwen2.5-coder"),
+            FieldSpec("context_window", tr("core.provider_types.15"), required=False,
                       default="32768", placeholder="32768"),
         ),
         model_factory=_ollama_factory,
@@ -149,7 +151,7 @@ def get_spec(type_key: str) -> ProviderTypeSpec:
     try:
         return PROVIDER_TYPES[type_key]
     except KeyError as exc:
-        raise ValueError(f"未知的 provider 类型：{type_key!r}") from exc
+        raise ValueError(tr("core.provider_types.get_spec.1", type_key)) from exc
 
 
 def _declared_effort_levels(model: BaseChatModel) -> tuple[str, ...]:
@@ -177,7 +179,7 @@ def reasoning_effort_support(type_key: str, values: dict[str, str]) -> EffortSup
     """
     spec = get_spec(type_key)
     if not spec.supports_effort:
-        return EffortSupport(mode="hidden", reason=f"{spec.label} 没有推理强度参数")
+        return EffortSupport(mode="hidden", reason=tr("core.provider_types.reasoning_effort_support.1", spec.label))
     try:
         model = spec.model_factory(values, "")
         levels = _declared_effort_levels(model)

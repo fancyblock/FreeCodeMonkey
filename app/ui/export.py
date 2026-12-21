@@ -18,9 +18,10 @@ from pathlib import Path
 from PyQt6.QtCore import QStandardPaths
 
 from app.agent.changes import DELETED, MODIFIED, NEW, as_change
+from app.i18n import tr
 from app.ui.sessions import DEFAULT_TITLE, Session
 
-_CHANGE_LABEL = {NEW: "新建", MODIFIED: "修改", DELETED: "删除"}
+_CHANGE_LABEL = {NEW: tr("ui.export.1"), MODIFIED: tr("ui.export.2"), DELETED: tr("ui.export.3")}
 
 # Windows 文件名里不允许出现的字符，外加控制字符
 _ILLEGAL_NAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -41,7 +42,7 @@ def default_export_dir() -> Path:
     return Path(base) if base else Path.home()
 
 
-def safe_filename(title: str, fallback: str = "会话", stem_limit: int = _MAX_STEM) -> str:
+def safe_filename(title: str, fallback: str = tr("ui.export.safe_filename.1"), stem_limit: int = _MAX_STEM) -> str:
     """把会话标题变成能当文件名用的主干（不含扩展名）。"""
     cleaned = _ILLEGAL_NAME_CHARS.sub("", title).strip()
     # 结尾的点和空格在 Windows 上会被静默吃掉，干脆去掉
@@ -64,12 +65,12 @@ def default_export_name(session: Session) -> str:
 def default_bulk_export_name(now: float | None = None) -> str:
     """导出全部会话时的默认文件名。"""
     stamp = time.strftime("%Y%m%d-%H%M", time.localtime(time.time() if now is None else now))
-    return f"会话导出-{stamp}.md"
+    return tr("ui.export.default_bulk_export_name.1", stamp)
 
 
 def _format_time(stamp: float) -> str:
     if stamp <= 0:
-        return "未知"
+        return tr("ui.export._format_time.1")
     return time.strftime("%Y-%m-%d %H:%M", time.localtime(stamp))
 
 
@@ -114,13 +115,13 @@ def _changes_markdown(payload: object) -> list[str]:
     ]
     if not items:
         return []
-    lines = [f"**本轮文件修改（{len(items)} 个文件）**", ""]
+    lines = [tr("ui.export._changes_markdown.1", len(items)), ""]
     for change in items:
         detail = ""
         if change.kind == NEW and change.added:
-            detail = f"，新增 {change.added} 行"
+            detail = tr("ui.export._changes_markdown.2", change.added)
         elif change.kind == MODIFIED and (change.added or change.removed):
-            detail = f"，+{change.added} / −{change.removed} 行"
+            detail = tr("ui.export._changes_markdown.3", change.added, change.removed)
         label = _CHANGE_LABEL.get(change.kind, change.kind)
         lines.append(f"- `{change.path}` · {label}{detail}")
     return lines
@@ -131,13 +132,13 @@ def session_to_markdown(session: Session, heading_level: int = 1) -> str:
     hashes = "#" * max(1, min(6, heading_level))
     blocks: list[str] = [f"{hashes} {session.title or DEFAULT_TITLE}"]
 
-    meta = [f"创建于 {_format_time(session.created_at)}"]
+    meta = [tr("ui.export.session_to_markdown.1", _format_time(session.created_at))]
     if session.updated_at and session.updated_at >= session.created_at:
-        meta.append(f"最后更新 {_format_time(session.updated_at)}")
+        meta.append(tr("ui.export.session_to_markdown.2", _format_time(session.updated_at)))
     blocks.append("> " + " · ".join(meta))
 
     if not session.entries:
-        blocks.append("_（这个会话还没有内容）_")
+        blocks.append(tr("ui.export.session_to_markdown.3"))
         return "\n\n".join(blocks) + "\n"
 
     for entry in session.entries:
@@ -145,7 +146,7 @@ def session_to_markdown(session: Session, heading_level: int = 1) -> str:
             continue
         kind = str(entry[0])
         if kind == "msg" and len(entry) >= 3:
-            role = "助手" if str(entry[1]) == "assistant" else "你"
+            role = tr("ui.export.session_to_markdown.4") if str(entry[1]) == "assistant" else tr("ui.export.session_to_markdown.5")
             content = "" if entry[2] is None else str(entry[2]).strip()
             if not content:
                 continue
@@ -183,8 +184,8 @@ def sessions_to_markdown(
         "%Y-%m-%d %H:%M", time.localtime(time.time() if now is None else now)
     )
     blocks = [
-        "# FreeCodeMonkey 会话导出",
-        f"> 导出时间 {stamp} · 共 {len(ordered)} 个会话",
+        tr("ui.export.sessions_to_markdown.1"),
+        tr("ui.export.sessions_to_markdown.2", stamp, len(ordered)),
     ]
     for index, session in enumerate(ordered):
         if index:

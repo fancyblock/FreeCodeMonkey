@@ -19,26 +19,31 @@ from typing import Any
 from .bridge import AsyncBridge, BridgeTimeout
 from .config import DEFAULT_TIMEOUT_SECONDS, McpServerConfig
 
+from app.i18n import tr
+
 # 连接阶段的额外余量：冷启动一个 npx / uvx server 可能要好几秒，
 # 远端握手与 TLS 协商也可能慢
 CONNECT_TIMEOUT_MARGIN = 60
 # 调用阶段的额外余量：SDK 自己也有 read_timeout，这里只是兜底
 CALL_TIMEOUT_MARGIN = 10
 
-ERROR_PREFIX = "错误："
+# 禁用的 server 写进 status.error 的固定文案：界面靠它区分「未启用」与「连接失败」
+DISABLED_ERROR = tr("mcp.disabled_error")
+
+ERROR_PREFIX = tr("mcp.client.1")
 # 自建 server 的默认端点路径，配错时最常见的原因就是漏了它
-HTTP_PATH_HINT = "（请确认地址可从本机访问，路径通常是 /mcp）"
+HTTP_PATH_HINT = tr("mcp.client.2")
 
 
 def _http_failure_hint(text: str) -> str:
     """把常见的 HTTP 失败翻译成可操作的提示。"""
     lowered = text.lower()
     if "not found" in lowered:
-        return "（端点不存在，请检查路径，自建 server 通常是 /mcp）"
+        return tr("mcp.client._http_failure_hint.1")
     if "unauthorized" in lowered:
-        return "（该端点需要鉴权，当前只支持无鉴权 server）"
+        return tr("mcp.client._http_failure_hint.2")
     if "forbidden" in lowered:
-        return "（端点拒绝访问，HTTP 403）"
+        return tr("mcp.client._http_failure_hint.3")
     return HTTP_PATH_HINT
 
 
@@ -172,7 +177,7 @@ class McpClientManager:
         if not available():
             self._statuses = {
                 config.id: McpServerStatus(
-                    config=config, error="未安装 mcp 依赖（pip install mcp）"
+                    config=config, error=tr("mcp.client.McpClientManager.connect_all.1")
                 )
                 for config in configs
             }
@@ -192,7 +197,7 @@ class McpClientManager:
         for config in configs:
             status = McpServerStatus(config=config)
             if not config.enabled:
-                status.error = "已禁用"
+                status.error = DISABLED_ERROR
                 statuses.append(status)
                 continue
             try:
@@ -268,15 +273,14 @@ class McpClientManager:
         任何失败都转成文本，不向调用方抛异常——与 ``Workspace.call`` 的约定一致。
         """
         if not available():
-            return f"{ERROR_PREFIX}未安装 mcp 依赖（pip install mcp）", True
+            return tr("mcp.client.McpClientManager.call_tool.1", ERROR_PREFIX), True
         if server_id in self._broken:
             return (
-                f"{ERROR_PREFIX}MCP server「{self._server_label(server_id)}」连接已失效，"
-                "请在设置里重新连接后再试。",
+                tr("mcp.client.McpClientManager.call_tool.2", ERROR_PREFIX, self._server_label(server_id)),
                 True,
             )
         if server_id not in self._clients:
-            return f"{ERROR_PREFIX}MCP server「{self._server_label(server_id)}」未连接", True
+            return tr("mcp.client.McpClientManager.call_tool.3", ERROR_PREFIX, self._server_label(server_id)), True
 
         timeout = self._timeout_for(server_id)
         try:
@@ -287,13 +291,12 @@ class McpClientManager:
         except BridgeTimeout:
             self._broken.add(server_id)
             return (
-                f"{ERROR_PREFIX}MCP 工具 {name} 超过 {timeout} 秒未返回，已放弃等待。"
-                "该 server 已标记为失效，请检查后在设置里重新连接。",
+                tr("mcp.client.McpClientManager.call_tool.4", ERROR_PREFIX, name, timeout),
                 True,
             )
         except Exception as exc:  # noqa: BLE001 - 协议错误、进程退出都归为一类
             self._broken.add(server_id)
-            return f"{ERROR_PREFIX}MCP 调用失败：{_brief(exc)}", True
+            return tr("mcp.client.McpClientManager.call_tool.5", ERROR_PREFIX, _brief(exc)), True
 
     async def _call(
         self,
@@ -303,7 +306,7 @@ class McpClientManager:
     ) -> tuple[str, bool]:
         client = self._clients.get(server_id)
         if client is None:
-            raise RuntimeError("server 未连接")
+            raise RuntimeError(tr("mcp.client.McpClientManager._call.1"))
         result = await client.call_tool(name, args or {})
         return _render_result(result)
 
@@ -357,20 +360,20 @@ def _render_result(result: Any) -> tuple[str, bool]:
         elif kind == "image":
             mime = str(getattr(block, "mime_type", "image"))
             size = len(str(getattr(block, "data", "") or ""))
-            parts.append(f"[图片 {mime}，base64 长度 {size}]")
+            parts.append(tr("mcp.client._render_result.1", mime, size))
         elif kind == "audio":
             mime = str(getattr(block, "mime_type", "audio"))
             size = len(str(getattr(block, "data", "") or ""))
-            parts.append(f"[音频 {mime}，base64 长度 {size}]")
+            parts.append(tr("mcp.client._render_result.2", mime, size))
         elif kind == "resource":
             resource = getattr(block, "resource", None)
             text = getattr(resource, "text", None)
             uri = getattr(resource, "uri", "")
-            parts.append(str(text) if text else f"[资源 {uri}]")
+            parts.append(str(text) if text else tr("mcp.client._render_result.3", uri))
         else:
             parts.append(str(block))
 
     text = "\n".join(part for part in parts if part).strip()
     if not text:
-        text = "(工具没有返回内容)"
+        text = tr("mcp.client._render_result.4")
     return text, bool(getattr(result, "is_error", False))

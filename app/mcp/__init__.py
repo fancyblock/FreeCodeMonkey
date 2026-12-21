@@ -5,7 +5,7 @@
 """
 
 from .bridge import AsyncBridge, BridgeError, BridgeTimeout
-from .client import McpClientManager, McpServerStatus, McpToolInfo, available
+from .client import DISABLED_ERROR, McpClientManager, McpServerStatus, McpToolInfo, available
 from .config import (
     DEFAULT_TIMEOUT_SECONDS,
     TRANSPORT_HTTP,
@@ -24,6 +24,7 @@ __all__ = [
     "BridgeError",
     "BridgeTimeout",
     "DEFAULT_TIMEOUT_SECONDS",
+    "DISABLED_ERROR",
     "McpClientManager",
     "McpServerConfig",
     "McpServerStatus",

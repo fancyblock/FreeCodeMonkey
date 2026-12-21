@@ -50,7 +50,8 @@ from app.core import (
     get_spec,
     reasoning_effort_support,
 )
-from app.mcp import McpClientManager, McpServerStore
+from app.i18n import tr
+from app.mcp import DISABLED_ERROR, McpClientManager, McpServerStore
 from app.mcp.tools import build_mcp_tools
 from app.rules import (
     RULES_DIR_NAME,
@@ -63,7 +64,7 @@ from app.skills import SkillRegistry, parse_disabled, parse_granted
 from app.skills.loader import SKILLS_DIR_NAME
 from app.skills.permissions import SkillPolicy
 from app.ui import attention, sound
-from app.ui.agent_bridge import AgentBridge
+from app.ui.agent_bridge import APPROVAL_TIMEOUT_REASON, AgentBridge
 from app.ui.dialogs import FilePreviewDialog, SettingsDialog
 from app.ui.export import (
     default_bulk_export_name,
@@ -217,10 +218,10 @@ class MainWindow(QMainWindow):
         # 模型与工作区合成一行，省下一条栏的垂直空间；末尾再挂一个 MCP 开关
         toolbar = QHBoxLayout()
         toolbar.setSpacing(6)
-        toolbar.addWidget(QLabel("使用模型："))
+        toolbar.addWidget(QLabel(tr("ui.main_window.MainWindow._build_ui.1")))
         toolbar.addWidget(self._provider_combo, 3)
         toolbar.addSpacing(10)
-        toolbar.addWidget(QLabel("工作区："))
+        toolbar.addWidget(QLabel(tr("ui.main_window.MainWindow._build_ui.2")))
         toolbar.addWidget(self._workspace_combo, 2)
         toolbar.addSpacing(10)
         toolbar.addWidget(self._mcp_picker)
@@ -280,52 +281,52 @@ class MainWindow(QMainWindow):
         layout.addWidget(body)
         self.setCentralWidget(container)
 
-        self.statusBar().showMessage("就绪")
+        self.statusBar().showMessage(tr("ui.main_window.MainWindow._build_ui.3"))
 
     def _create_actions(self) -> None:
-        self._workspace_action = QAction("选择工作目录…", self)
+        self._workspace_action = QAction(tr("ui.main_window.MainWindow._create_actions.1"), self)
         self._workspace_action.setIcon(icon("folder", size=14))
         self._workspace_action.triggered.connect(self._choose_workspace)
 
-        self._settings_action = QAction("设置…", self)
+        self._settings_action = QAction(tr("ui.main_window.MainWindow._create_actions.2"), self)
         self._settings_action.setIcon(icon("settings", size=14))
         # 不走 triggered 的 checked 参数：这里只想要一次无参调用
         self._settings_action.triggered.connect(lambda: self._open_settings())
 
-        self._clear_action = QAction("清空对话", self)
+        self._clear_action = QAction(tr("ui.main_window.MainWindow._create_actions.3"), self)
         self._clear_action.triggered.connect(self._clear_history)
 
-        self._about_action = QAction("关于", self)
+        self._about_action = QAction(tr("ui.main_window.MainWindow._create_actions.4"), self)
         self._about_action.triggered.connect(self._show_about)
 
-        self._skills_panel_action = QAction("Skills 面板", self)
+        self._skills_panel_action = QAction(tr("ui.main_window.MainWindow._create_actions.5"), self)
         self._skills_panel_action.setCheckable(True)
         self._skills_panel_action.setChecked(True)
-        self._skills_panel_action.setToolTip("显示或隐藏右侧的 Skills 会话勾选栏")
+        self._skills_panel_action.setToolTip(tr("ui.main_window.MainWindow._create_actions.6"))
         self._skills_panel_action.triggered.connect(self._on_toggle_skills_panel)
 
-        self._task_queue_action = QAction("任务队列面板", self)
+        self._task_queue_action = QAction(tr("ui.main_window.MainWindow._create_actions.7"), self)
         self._task_queue_action.setCheckable(True)
         self._task_queue_action.setChecked(True)
-        self._task_queue_action.setToolTip("显示或隐藏对话区右侧的任务队列栏")
+        self._task_queue_action.setToolTip(tr("ui.main_window.MainWindow._create_actions.8"))
         self._task_queue_action.triggered.connect(self._on_toggle_task_queue_panel)
 
-        self._quit_action = QAction("退出", self)
+        self._quit_action = QAction(tr("ui.main_window.MainWindow._create_actions.9"), self)
         self._quit_action.triggered.connect(self.close)
 
     def _create_menus(self) -> None:
-        file_menu = self.menuBar().addMenu("文件")
+        file_menu = self.menuBar().addMenu(tr("ui.main_window.MainWindow._create_menus.1"))
         file_menu.addAction(self._workspace_action)
         file_menu.addSeparator()
         file_menu.addAction(self._quit_action)
 
-        edit_menu = self.menuBar().addMenu("编辑")
+        edit_menu = self.menuBar().addMenu(tr("ui.main_window.MainWindow._create_menus.2"))
         edit_menu.addAction(self._clear_action)
         edit_menu.addAction(self._settings_action)
         edit_menu.addAction(self._task_queue_action)
         edit_menu.addAction(self._skills_panel_action)
 
-        help_menu = self.menuBar().addMenu("帮助")
+        help_menu = self.menuBar().addMenu(tr("ui.main_window.MainWindow._create_menus.3"))
         help_menu.addAction(self._about_action)
 
     def _connect_signals(self) -> None:
@@ -379,9 +380,9 @@ class MainWindow(QMainWindow):
         self._prompt_input.set_context_window(self._active_context_window())
         self._apply_effort_support()
         if has_provider:
-            self.statusBar().showMessage("就绪")
+            self.statusBar().showMessage(tr("ui.main_window.MainWindow._refresh_providers.1"))
         else:
-            self.statusBar().showMessage("请先在「编辑 → 设置」中添加 LLM Provider")
+            self.statusBar().showMessage(tr("ui.main_window.MainWindow._refresh_providers.2"))
 
     @pyqtSlot(int)
     def _on_provider_changed(self, index: int) -> None:
@@ -457,7 +458,7 @@ class MainWindow(QMainWindow):
             for path in entries:
                 combo.addItem(path, path)
             combo.insertSeparator(combo.count())
-            combo.addItem("选择目录…", _WORKSPACE_PICK)
+            combo.addItem(tr("ui.main_window.MainWindow._sync_workspace_combo.1"), _WORKSPACE_PICK)
             index = combo.findData(current)
             combo.setCurrentIndex(index if index >= 0 else combo.count() - 1)
             combo.setToolTip(current)
@@ -478,7 +479,7 @@ class MainWindow(QMainWindow):
 
         target = Path(data)
         if not target.is_dir():
-            self._chat_view.append_system(f"目录已不存在，已从列表移除：{data}")
+            self._chat_view.append_system(tr("ui.main_window.MainWindow._on_workspace_activated.1", data))
             self._forget_workspace(data)
             self._sync_workspace_combo()
             return
@@ -488,25 +489,25 @@ class MainWindow(QMainWindow):
             self._sync_workspace_combo()
             return
         if self._active_handles:
-            self._chat_view.append_system("任务执行中，等它结束再切换工作区。")
+            self._chat_view.append_system(tr("ui.main_window.MainWindow._on_workspace_activated.2"))
             self._sync_workspace_combo()
             return
         self._apply_workspace(target)
 
     def _choose_workspace(self) -> None:
         if self._active_handles:
-            self._chat_view.append_system("任务执行中，等它结束再切换工作区。")
+            self._chat_view.append_system(tr("ui.main_window.MainWindow._choose_workspace.1"))
             self._sync_workspace_combo()
             return
         directory = QFileDialog.getExistingDirectory(
-            self, "选择 agent 的工作目录", str(self._workspace_root)
+            self, tr("ui.main_window.MainWindow._choose_workspace.2"), str(self._workspace_root)
         )
         if not directory:
             self._sync_workspace_combo()
             return
         path = Path(directory)
         if not path.is_dir():
-            self._chat_view.append_system(f"目录不可用：{directory}")
+            self._chat_view.append_system(tr("ui.main_window.MainWindow._choose_workspace.3", directory))
             self._sync_workspace_combo()
             return
         self._apply_workspace(path.resolve())
@@ -555,8 +556,7 @@ class MainWindow(QMainWindow):
         self._load_workspace_sessions()
         # 只写在状态栏：对话区现在装的是这个工作区自己的会话，别往里塞无关记录
         self.statusBar().showMessage(
-            f"工作区已切换到 {root} · Skills {len(self._skills.enabled)} 个可用"
-            f" · 规则 {len(self._rules.enabled)} 条启用"
+            tr("ui.main_window.MainWindow._apply_workspace.1", root, len(self._skills.enabled), len(self._rules.enabled))
         )
 
     # ---- Skills ----
@@ -584,8 +584,8 @@ class MainWindow(QMainWindow):
         if self._active_handles:
             return
         self.statusBar().showMessage(
-            f"规则：{len(self._rules.enabled)} 条启用"
-            + (f"，{len(self._rules.issues)} 项未能加载" if self._rules.issues else ""),
+            tr("ui.main_window.MainWindow._on_rules_changed.1", len(self._rules.enabled))
+            + (tr("ui.main_window.MainWindow._on_rules_changed.2", len(self._rules.issues)) if self._rules.issues else ""),
             5000,
         )
 
@@ -596,7 +596,7 @@ class MainWindow(QMainWindow):
         只改选项，不抢状态栏。
         """
         overridden = self._skills.overridden
-        note = "同名覆盖（工作区优先）：" + "、".join(overridden) if overridden else ""
+        note = tr("ui.main_window.MainWindow._sync_skills.1") + "、".join(overridden) if overridden else ""
         self._skill_panel.set_skills(
             self._skills.skills, self._skills.disabled, note=note
         )
@@ -604,8 +604,8 @@ class MainWindow(QMainWindow):
         self._apply_skill_exclusion(self._skill_panel.excluded())
         if announce:
             self.statusBar().showMessage(
-                f"Skills：本会话 {len(self._skills.available)} / 启用 {len(self._skills.enabled)} 个可用"
-                + (f"，{len(self._skills.issues)} 项未能加载" if self._skills.issues else ""),
+                tr("ui.main_window.MainWindow._sync_skills.2", len(self._skills.available), len(self._skills.enabled))
+                + (tr("ui.main_window.MainWindow._sync_skills.3", len(self._skills.issues)) if self._skills.issues else ""),
                 6000,
             )
 
@@ -622,7 +622,7 @@ class MainWindow(QMainWindow):
         self._prompt_input.set_skills(self._skills.available)
         if announce:
             self.statusBar().showMessage(
-                f"本会话 Skills：{len(self._skills.available)} 个可用，下一轮任务生效",
+                tr("ui.main_window.MainWindow._apply_skill_exclusion.1", len(self._skills.available)),
                 5000,
             )
 
@@ -706,7 +706,7 @@ class MainWindow(QMainWindow):
             # 只有真的认领到东西才写盘：空着手打开一个工作区不该凭空多出文件
             self._save_store()
             self.statusBar().showMessage(
-                f"已从旧会话文件迁移 {migrated} 轮会话到 {self._workspace_root}"
+                tr("ui.main_window.MainWindow._load_workspace_sessions.1", migrated, self._workspace_root)
             )
 
     def _save_store(self) -> None:
@@ -715,11 +715,11 @@ class MainWindow(QMainWindow):
         if result == SAVED_FALLBACK and not self._store_notice_shown:
             self._store_notice_shown = True
             self.statusBar().showMessage(
-                f"该目录不可写，会话已存到 {self._session_store.fallback_path.parent}"
+                tr("ui.main_window.MainWindow._save_store.1", self._session_store.fallback_path.parent)
             )
         elif result == SAVE_FAILED and not self._store_notice_shown:
             self._store_notice_shown = True
-            self.statusBar().showMessage("会话无法保存：工作区与应用数据目录都写不进去")
+            self.statusBar().showMessage(tr("ui.main_window.MainWindow._save_store.2"))
 
     def _workspace_sessions(self) -> list[Session]:
         """当前工作区的会话，顺序与列表一致（新的在前）。"""
@@ -807,7 +807,7 @@ class MainWindow(QMainWindow):
     def _on_move_session(self, session_id: str, workspace: str) -> None:
         """把某个会话改到另一个工作区；它会从当前列表里消失。"""
         if self._active_handles:
-            self.statusBar().showMessage("任务执行中，等它结束再移动会话。")
+            self.statusBar().showMessage(tr("ui.main_window.MainWindow._on_move_session.1"))
             return
         target = next(
             (item for item in self._sessions if item.id == session_id), None
@@ -816,7 +816,7 @@ class MainWindow(QMainWindow):
             return
         if not Path(workspace).is_dir():
             # 历史里可能留着已经删掉的目录；别为它凭空造出隐藏目录
-            self.statusBar().showMessage(f"目标目录不存在，无法移动：{workspace}")
+            self.statusBar().showMessage(tr("ui.main_window.MainWindow._on_move_session.2", workspace))
             return
 
         # 先把界面上的内容存回会话，移动的是最新的一份
@@ -840,10 +840,10 @@ class MainWindow(QMainWindow):
 
         if result == SAVE_FAILED:
             self.statusBar().showMessage(
-                f"会话「{target.title}」已从当前工作区移除，但没能写入 {workspace}"
+                tr("ui.main_window.MainWindow._on_move_session.3", target.title, workspace)
             )
             return
-        self.statusBar().showMessage(f"已把会话「{target.title}」移到 {workspace}")
+        self.statusBar().showMessage(tr("ui.main_window.MainWindow._on_move_session.4", target.title, workspace))
 
     def _load_session_content(self, session: Session) -> None:
         """把某个会话的记录铺回对话区与提示词列表，并恢复 agent 记忆。"""
@@ -918,7 +918,7 @@ class MainWindow(QMainWindow):
     def _on_session_activated(self, session_id: str) -> None:
         """双击会话列表里的一项。"""
         if self._active_handles:
-            self.statusBar().showMessage("任务执行中，等它结束再切换会话。")
+            self.statusBar().showMessage(tr("ui.main_window.MainWindow._on_session_activated.1"))
             self._session_list.select(self._active_session_id)
             return
         if not session_id or session_id == self._active_session_id:
@@ -935,13 +935,13 @@ class MainWindow(QMainWindow):
             self._sync_session_list()
             return
         self._switch_session(target)
-        self.statusBar().showMessage(f"已切换到会话「{target.title}」")
+        self.statusBar().showMessage(tr("ui.main_window.MainWindow._on_session_activated.2", target.title))
 
     @pyqtSlot()
     def _on_new_session(self) -> None:
         """新建一轮会话：当前会话留在列表里，界面换成空白的一份。"""
         if self._active_handles:
-            self.statusBar().showMessage("任务执行中，等它结束再新建会话。")
+            self.statusBar().showMessage(tr("ui.main_window.MainWindow._on_new_session.1"))
             return
         self._save_active_session()
         session = Session.create(workspace=str(self._workspace_root))
@@ -952,13 +952,13 @@ class MainWindow(QMainWindow):
         self._sync_session_list()
         self._load_session_content(session)
         self._save_store()
-        self.statusBar().showMessage("已新建会话")
+        self.statusBar().showMessage(tr("ui.main_window.MainWindow._on_new_session.2"))
 
     @pyqtSlot(str)
     def _on_delete_session(self, session_id: str) -> None:
         """右键删除一个会话；删的是当前会话时自动切到相邻的一个。"""
         if self._active_handles:
-            self.statusBar().showMessage("任务执行中，等它结束再删除会话。")
+            self.statusBar().showMessage(tr("ui.main_window.MainWindow._on_delete_session.1"))
             return
         target = next((item for item in self._sessions if item.id == session_id), None)
         if target is None:
@@ -991,7 +991,7 @@ class MainWindow(QMainWindow):
             self._sync_session_list()
 
         self._save_store()
-        self.statusBar().showMessage(f"已删除会话「{target.title}」")
+        self.statusBar().showMessage(tr("ui.main_window.MainWindow._on_delete_session.2", target.title))
 
     # ---- 任务队列 ----
     def _sync_task_queue(self) -> None:
@@ -1012,10 +1012,10 @@ class MainWindow(QMainWindow):
         self._prompt_input.set_queue_locked(session.queue_enabled)
         if not enabled:
             self.statusBar().showMessage(
-                f"任务队列已暂停 · {len(session.queue)} 个任务保留，手动发送恢复"
+                tr("ui.main_window.MainWindow._on_queue_enabled_changed.1", len(session.queue))
             )
             return
-        self.statusBar().showMessage(f"任务队列已启用 · {len(session.queue)} 个待执行")
+        self.statusBar().showMessage(tr("ui.main_window.MainWindow._on_queue_enabled_changed.2", len(session.queue)))
         self._pump_task_queue()
 
     @pyqtSlot(str)
@@ -1035,7 +1035,7 @@ class MainWindow(QMainWindow):
         self._sync_task_queue()
         self._save_store()
         self.statusBar().showMessage(
-            f"已加入队列（共 {len(session.queue)} 个）：{task.preview}", 5000
+            tr("ui.main_window.MainWindow._on_queue_task_added.1", len(session.queue), task.preview), 5000
         )
 
     @pyqtSlot(str)
@@ -1072,7 +1072,7 @@ class MainWindow(QMainWindow):
         session.queue = []
         self._sync_task_queue()
         self._save_store()
-        self.statusBar().showMessage(f"已清空任务队列（{count} 个任务）")
+        self.statusBar().showMessage(tr("ui.main_window.MainWindow._on_queue_cleared.1", count))
 
     def _pump_task_queue(self) -> None:
         """空闲时取队首发送。
@@ -1097,7 +1097,7 @@ class MainWindow(QMainWindow):
         self._sync_task_queue()
         self._save_store()
         self._chat_view.append_system(
-            f"任务队列：已自动发送队首任务，剩 {len(session.queue)} 个待执行"
+            tr("ui.main_window.MainWindow._pump_task_queue.1", len(session.queue))
         )
 
     def _pause_queue(self, reason: str) -> str:
@@ -1116,8 +1116,7 @@ class MainWindow(QMainWindow):
         self._task_queue.set_enabled_state(False)
         self._prompt_input.set_queue_locked(False)
         return (
-            f"任务队列已暂停（{reason}）· 剩 {len(session.queue)} 个待执行，"
-            "重新启用可继续"
+            tr("ui.main_window.MainWindow._pause_queue.1", reason, len(session.queue))
         )
 
     # ---- 导出 ----
@@ -1128,14 +1127,14 @@ class MainWindow(QMainWindow):
         session = self._active_session()
         if session.is_empty:
             QMessageBox.information(
-                self, "导出会话", "当前会话还没有内容，没有可导出的记录。"
+                self, tr("ui.main_window.MainWindow._on_export_current.1"), tr("ui.main_window.MainWindow._on_export_current.2")
             )
             return
         suggested = default_export_dir() / default_export_name(session)
         self._export_markdown(
             suggested,
             lambda: session_to_markdown(session),
-            f"已导出会话「{session.title}」",
+            tr("ui.main_window.MainWindow._on_export_current.3", session.title),
         )
 
     @pyqtSlot()
@@ -1148,27 +1147,27 @@ class MainWindow(QMainWindow):
         ]
         if not sessions:
             QMessageBox.information(
-                self, "导出会话", "还没有任何有内容的会话，没有可导出的记录。"
+                self, tr("ui.main_window.MainWindow._on_export_all.1"), tr("ui.main_window.MainWindow._on_export_all.2")
             )
             return
         suggested = default_export_dir() / default_bulk_export_name()
         self._export_markdown(
             suggested,
             lambda: sessions_to_markdown(sessions),
-            f"已导出 {len(sessions)} 个会话",
+            tr("ui.main_window.MainWindow._on_export_all.3", len(sessions)),
         )
 
     def _export_markdown(self, suggested: Path, build, done_message: str) -> None:
         """弹保存框、写文件、报结果；三处导出共用这一段。"""
         path, _ = QFileDialog.getSaveFileName(
-            self, "导出为 Markdown", str(suggested), "Markdown 文件 (*.md)"
+            self, tr("ui.main_window.MainWindow._export_markdown.1"), str(suggested), tr("ui.main_window.MainWindow._export_markdown.2")
         )
         if not path:
             return
         try:
             written = write_markdown(Path(path), build())
         except OSError as exc:
-            QMessageBox.warning(self, "导出失败", f"写入文件失败：{exc}")
+            QMessageBox.warning(self, tr("ui.main_window.MainWindow._export_markdown.3"), tr("ui.main_window.MainWindow._export_markdown.4", exc))
             return
         self.statusBar().showMessage(f"{done_message} → {written}")
 
@@ -1176,8 +1175,8 @@ class MainWindow(QMainWindow):
         """删掉就找不回来，先问一次；单独成方法方便测试替换。"""
         answer = QMessageBox.question(
             self,
-            "删除会话",
-            f"确定删除会话「{session.title}」吗？\n这一轮的对话记录无法恢复。",
+            tr("ui.main_window.MainWindow._confirm_delete.1"),
+            tr("ui.main_window.MainWindow._confirm_delete.2", session.title),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -1204,7 +1203,7 @@ class MainWindow(QMainWindow):
                     stuck.append(handle)
             if stuck:
                 # 线程还活着就销毁窗口，等于让进程直接 abort
-                self._chat_view.append_system("任务仍在执行，请点「停止」后再关闭窗口。")
+                self._chat_view.append_system(tr("ui.main_window.MainWindow.closeEvent.1"))
                 event.ignore()
                 return
             for handle in list(self._active_handles):
@@ -1250,7 +1249,7 @@ class MainWindow(QMainWindow):
         if not configs and not self._mcp.tools:
             return
         if any(config.enabled for config in configs):
-            self.statusBar().showMessage("MCP：正在连接…")
+            self.statusBar().showMessage(tr("ui.main_window.MainWindow._start_mcp.1"))
         handle = run_in_thread(self._mcp.connect_all, configs)
         self._mcp_handle = handle
         handle.worker.result.connect(self._on_mcp_ready)
@@ -1263,21 +1262,20 @@ class MainWindow(QMainWindow):
         connected = [status for status in statuses if status.connected]
         if connected:
             self.statusBar().showMessage(
-                f"MCP：{len(connected)} 个服务已连接，"
-                f"{len(self._mcp.tools)} 个工具可用",
+                tr("ui.main_window.MainWindow._on_mcp_ready.1", len(connected), len(self._mcp.tools)),
                 5000,
             )
             return
-        failed = [s for s in statuses if s.error and s.error != "已禁用"]
+        failed = [s for s in statuses if s.error and s.error != DISABLED_ERROR]
         if failed:
             self.statusBar().showMessage(
-                f"MCP：{len(failed)} 个服务连接失败，详见设置", 8000
+                tr("ui.main_window.MainWindow._on_mcp_ready.3", len(failed)), 8000
             )
 
     @pyqtSlot(str)
     def _on_mcp_failed(self, message: str) -> None:
         self._refresh_mcp_picker()
-        self.statusBar().showMessage(f"MCP 连接失败：{message}", 8000)
+        self.statusBar().showMessage(tr("ui.main_window.MainWindow._on_mcp_failed.1", message), 8000)
 
     @pyqtSlot()
     def _on_mcp_finished(self) -> None:
@@ -1312,7 +1310,7 @@ class MainWindow(QMainWindow):
             return
         if self._prompt_input.queue_locked():
             # 输入框已经置灰，这里只是兜底：能触发发送的入口不止按钮一个
-            self._chat_view.append_system("任务队列已启用，手动发送暂不可用。")
+            self._chat_view.append_system(tr("ui.main_window.MainWindow._on_submit.1"))
             return
         started = self._start_task(
             task,
@@ -1341,7 +1339,7 @@ class MainWindow(QMainWindow):
         """
         config = self._manager.active_config
         if config is None:
-            self._chat_view.append_system("请先添加并选择一个 LLM Provider。")
+            self._chat_view.append_system(tr("ui.main_window.MainWindow._start_task.1"))
             return False
         # 用户显式勾选的 skill 正文直接进 system prompt：不进会话历史，
         # 也不占 use_skill 的单轮配额（同一批名字会传给工具表去重）。
@@ -1380,37 +1378,37 @@ class MainWindow(QMainWindow):
                 allowed_tool_names=policy.allowed_tool_names(),
             )
         except ValueError as exc:
-            self._chat_view.append_system(f"工作区不可用：{exc}")
+            self._chat_view.append_system(tr("ui.main_window.MainWindow._start_task.2", exc))
             return False
 
         try:
             model = self._manager.build_model(config, effort=effort)
         except ValueError as exc:
-            self._chat_view.append_system(f"配置错误：{exc}")
+            self._chat_view.append_system(tr("ui.main_window.MainWindow._start_task.3", exc))
             return False
 
         if self._active_handles:
-            self._chat_view.append_system("上一个任务还在执行，请先停止或等待完成。")
+            self._chat_view.append_system(tr("ui.main_window.MainWindow._start_task.4"))
             return False
 
         mark = self._chat_view.append_message("user", task)
         self._prompt_list.add_prompt(task, mark)
         # 显式加载不产生工具调用步骤行，补一条系统行让用户确认它确实生效了
         if active_skills:
-            origin = "关键词预选" if auto_matched else "用户勾选"
+            origin = tr("ui.main_window.MainWindow._start_task.5") if auto_matched else tr("ui.main_window.MainWindow._start_task.6")
             self._chat_view.append_system(
-                f"本轮已加载 skill（{origin}）："
+                tr("ui.main_window.MainWindow._start_task.7", origin)
                 + "、".join(s.name for s in active_skills)
-                + ("；可在输入框 Skills 菜单取消后重新发送" if auto_matched else "")
+                + (tr("ui.main_window.MainWindow._start_task.8") if auto_matched else "")
             )
         dropped = [name for name in selected_names if name not in preloaded]
         if dropped:
             self._chat_view.append_system(
-                "以下勾选未生效（已停用、本会话已取消、不存在或超出本轮上限）："
+                tr("ui.main_window.MainWindow._start_task.9")
                 + "、".join(dropped)
             )
         if policy.note:
-            self._chat_view.append_system("Skills 权限：" + policy.note)
+            self._chat_view.append_system(tr("ui.main_window.MainWindow._start_task.10") + policy.note)
         if self._rules.enabled:
             project_names = [
                 r.name for r in self._rules.enabled if r.scope == SCOPE_PROJECT
@@ -1420,10 +1418,10 @@ class MainWindow(QMainWindow):
             ]
             parts = []
             if project_names:
-                parts.append("项目规则：" + "、".join(project_names))
+                parts.append(tr("ui.main_window.MainWindow._start_task.11") + "、".join(project_names))
             if user_names:
-                parts.append("全局规则：" + "、".join(user_names))
-            self._chat_view.append_system("本轮已应用" + "；".join(parts))
+                parts.append(tr("ui.main_window.MainWindow._start_task.12") + "、".join(user_names))
+            self._chat_view.append_system(tr("ui.main_window.MainWindow._start_task.13") + "；".join(parts))
         # 立刻存档：标题跟着第一条消息定下来，任务中途崩掉也不至于丢掉提问
         self._save_active_session()
         self._files_changed = False
@@ -1437,10 +1435,10 @@ class MainWindow(QMainWindow):
         self._skill_panel.set_checks_enabled(False)
         # 队列任务的强度标签读不到输入框（那时它可能是禁用的），用快照拼
         weight = effort_label or (effort_text(effort) if effort else "")
-        detail = mode if not weight else f"{mode} · 推理强度 {weight}"
+        detail = mode if not weight else tr("ui.main_window.MainWindow._start_task.14", mode, weight)
         if permission == "full":
-            detail += " · 完全访问"
-        self.statusBar().showMessage(f"正在调用 {config.name}（{detail}）…")
+            detail += tr("ui.main_window.MainWindow._start_task.15")
+        self.statusBar().showMessage(tr("ui.main_window.MainWindow._start_task.16", config.name, detail))
 
         bridge = AgentBridge(self)
         bridge.agent_event.connect(self._on_agent_event)
@@ -1490,11 +1488,11 @@ class MainWindow(QMainWindow):
         """
         if mode == "full":
             self.statusBar().showMessage(
-                "已开启完全访问：任务执行中不再弹出确认框", 8000
+                tr("ui.main_window.MainWindow._on_permission_changed.1"), 8000
             )
         else:
             self.statusBar().showMessage(
-                "已恢复默认权限：危险操作会先弹窗确认", 8000
+                tr("ui.main_window.MainWindow._on_permission_changed.2"), 8000
             )
 
     @pyqtSlot(object)
@@ -1505,7 +1503,7 @@ class MainWindow(QMainWindow):
         attention.flash(self)
         self._prompt_input.show_approval(request)
         self._fit_input_pane()
-        self.statusBar().showMessage(f"等待你确认 {request.tool}…")
+        self.statusBar().showMessage(tr("ui.main_window.MainWindow._on_approval_requested.1", request.tool))
 
     @pyqtSlot(str, object)
     def _on_approval_resolved(self, request_id: str, decision: ApprovalDecision) -> None:
@@ -1513,7 +1511,7 @@ class MainWindow(QMainWindow):
         if self._bridge is not None:
             self._bridge.resolve(request_id, decision)
         self._restore_input_pane()
-        self.statusBar().showMessage("已允许执行" if decision.allowed else "已拒绝该操作")
+        self.statusBar().showMessage(tr("ui.main_window.MainWindow._on_approval_resolved.1") if decision.allowed else tr("ui.main_window.MainWindow._on_approval_resolved.2"))
 
     @pyqtSlot(str, str)
     def _on_approval_expired(self, request_id: str, reason: str) -> None:
@@ -1523,8 +1521,8 @@ class MainWindow(QMainWindow):
         self._prompt_input.clear_approval(request_id)
         self._restore_input_pane()
         self.statusBar().showMessage(reason)
-        if reason == "等待确认超时":
-            self._chat_view.append_system("等待确认超时，已按拒绝处理。")
+        if reason == APPROVAL_TIMEOUT_REASON:
+            self._chat_view.append_system(tr("ui.main_window.MainWindow._on_approval_expired.2"))
 
     def _fit_input_pane(self) -> None:
         """让输入区刚好容下确认卡：展开 / 收起参数时按新高度重排一次。"""
@@ -1556,19 +1554,19 @@ class MainWindow(QMainWindow):
         """把 runtime 事件渲染成步骤流。"""
         kind = event.kind
         if kind == E.STEP:
-            self._chat_view.append_step(f"— 第 {event.step} 步 —")
-            self.statusBar().showMessage(f"第 {event.step} 步：推理中")
+            self._chat_view.append_step(tr("ui.main_window.MainWindow._on_agent_event.1", event.step))
+            self.statusBar().showMessage(tr("ui.main_window.MainWindow._on_agent_event.2", event.step))
         elif kind == E.THOUGHT:
             self._chat_view.append_step("", event.text, "muted")
         elif kind == E.TOOL_CALL:
             summary = summarize_call(event.tool, event.args)
             self._chat_view.append_step(f"▸ {event.tool}  {summary}", tone="info")
-            self.statusBar().showMessage(f"执行 {event.tool} …")
+            self.statusBar().showMessage(tr("ui.main_window.MainWindow._on_agent_event.3", event.tool))
         elif kind == E.TOOL_RESULT:
             mark = "→" if event.ok else "✗"
             tone = "ok" if event.ok else "bad"
             self._chat_view.append_step(f"{mark} {event.tool}", event.text, tone)
-            self.statusBar().showMessage(f"{event.tool} 完成")
+            self.statusBar().showMessage(tr("ui.main_window.MainWindow._on_agent_event.4", event.tool))
             # 一个任务里可能改很多次；只记标记，任务结束再统一刷新一次
             # MCP 工具可能改文件：保守地一并刷新文件树
             if event.ok and (
@@ -1576,8 +1574,8 @@ class MainWindow(QMainWindow):
             ):
                 self._files_changed = True
         elif kind == E.DENIED:
-            self._chat_view.append_step(f"✗ 已拒绝 {event.tool}", event.text, "bad")
-            self.statusBar().showMessage("你拒绝了一个操作")
+            self._chat_view.append_step(tr("ui.main_window.MainWindow._on_agent_event.5", event.tool), event.text, "bad")
+            self.statusBar().showMessage(tr("ui.main_window.MainWindow._on_agent_event.6"))
         elif kind == E.CONTEXT:
             self._prompt_input.set_context_usage(event.used_tokens, event.window_tokens)
         elif kind == E.USAGE:
@@ -1591,10 +1589,10 @@ class MainWindow(QMainWindow):
             )
         elif kind == E.DONE:
             self._chat_view.append_message("assistant", event.text)
-            self.statusBar().showMessage("就绪")
+            self.statusBar().showMessage(tr("ui.main_window.MainWindow._on_agent_event.7"))
         elif kind == E.ERROR:
             self._chat_view.append_system(event.text)
-            self.statusBar().showMessage("出错")
+            self.statusBar().showMessage(tr("ui.main_window.MainWindow._on_agent_event.8"))
 
     def _on_run_done(self, messages: list[BaseMessage], handle, runtime=None) -> None:
         self._history = trim_history(list(messages))
@@ -1602,20 +1600,20 @@ class MainWindow(QMainWindow):
         self._append_changes(runtime)
         self._record_usage(runtime)
         self._save_active_session()
-        self._finish_task("就绪")
+        self._finish_task(tr("ui.main_window.MainWindow._on_run_done.1"))
         # 提示音 + 任务栏闪烁：任务跑完时提醒你回来看结果
         sound.play_completion()
         attention.flash(self)
 
     def _on_run_failed(self, message: str, handle, runtime=None) -> None:
         # 出错就停队列：后面的任务大概率踩同一个坑，连着跑只是连着失败
-        paused = self._pause_queue("上一个任务出错")
-        self._chat_view.append_system(f"错误：{message}")
+        paused = self._pause_queue(tr("ui.main_window.MainWindow._on_run_failed.1"))
+        self._chat_view.append_system(tr("ui.main_window.MainWindow._on_run_failed.2", message))
         self._refresh_tree_if_changed()
         self._append_changes(runtime)
         self._record_usage(runtime)
         self._save_active_session()
-        self._finish_task("出错")
+        self._finish_task(tr("ui.main_window.MainWindow._on_run_failed.3"))
         # 收尾文案会覆盖状态栏：暂停提示比「出错」更要紧，补回来
         if paused:
             self.statusBar().showMessage(paused, 10000)
@@ -1659,18 +1657,18 @@ class MainWindow(QMainWindow):
         if self._runtime is None:
             return
         # 停止 = 整条队列也停下：用户点这一下指望的是刹车，不是跳过这一个继续跑
-        paused = self._pause_queue("你停止了当前任务")
+        paused = self._pause_queue(tr("ui.main_window.MainWindow._on_stop.1"))
         # 正卡在确认上的话，先按拒绝放行，否则线程要一直等到超时才动
         request_id = self._prompt_input.pending_request_id()
         if request_id and self._bridge is not None:
             self._bridge.resolve(
-                request_id, ApprovalDecision(allowed=False, reason="用户停止了任务")
+                request_id, ApprovalDecision(allowed=False, reason=tr("ui.main_window.MainWindow._on_stop.2"))
             )
             self._prompt_input.clear_approval(request_id)
             self._restore_input_pane()
         self._runtime.cancel()
         self.statusBar().showMessage(
-            f"{paused} · 当前步骤结束后停止" if paused else "已请求停止，当前步骤结束后生效…"
+            tr("ui.main_window.MainWindow._on_stop.3", paused) if paused else tr("ui.main_window.MainWindow._on_stop.4")
         )
 
     def _finish_task(self, status: str) -> None:
@@ -1717,7 +1715,7 @@ class MainWindow(QMainWindow):
     # ---- 菜单动作 ----
     def _clear_history(self) -> None:
         if self._active_handles:
-            self._chat_view.append_system("任务执行中，无法清空对话。")
+            self._chat_view.append_system(tr("ui.main_window.MainWindow._clear_history.1"))
             return
         self._history.clear()
         self._prompt_list.clear_prompts()
@@ -1788,9 +1786,6 @@ class MainWindow(QMainWindow):
     def _show_about(self) -> None:
         QMessageBox.about(
             self,
-            "关于",
-            f"<b>{APP_NAME}</b> v{APP_VERSION}<br><br>"
-            "一个在本机工作的编程智能体：能读文件、搜代码、改代码、跑命令。<br>"
-            "写文件与执行命令需要你逐次确认。<br><br>"
-            "在「编辑 → 设置」中配置模型，在顶部选择工作区目录。",
+            tr("ui.main_window.MainWindow._show_about.1"),
+            tr("ui.main_window.MainWindow._show_about.2", APP_NAME, APP_VERSION),
         )
