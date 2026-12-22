@@ -86,10 +86,9 @@ main.py                          应用入口
 app/
 ├── constants.py                 全局常量
 ├── config/settings.py           QSettings 持久化配置（含工作区路径）
-├── i18n.py                      字符串表：tr(key, *args) 取文案并格式化模板
-├── strings/zh-CN.json          界面 / 提示文案表（键 = 模块.作用域.序号）
-├── i18n.py                      字符串表：tr(key, *args) 取文案并格式化模板
-├── strings/zh-CN.json          界面 / 提示文案表（键 = 模块.作用域.序号）
+├── i18n.py                      字符串表与多语言：tr(key, *args) 取文案并格式化模板
+├── strings/zh-CN.json          中文文案表（键 = 模块.作用域.序号）
+├── strings/en-US.json          英文文案表（键集合与中文表一致）
 ├── core/                        LLM Provider 管理（与 agent 无关）
 │   ├── provider_types.py        类型元数据 + LangChain 模型工厂
 │   ├── provider_config.py       配置模型 + JSON 编解码
@@ -143,17 +142,13 @@ app/
 
 #### 文本与字符串表
 
-界面、报错、导出文档以及给模型的提示词都不再写死在代码里，统一放在 `app/strings/zh-CN.json`，由 `app/i18n.py` 的 `tr()` 按 key 读取。
-key 的格式是「模块路径.类/函数.序号」（如 `ui.main_window.MainWindow._build_ui.12`）；带占位符的模板用 `{0}`、`{1}`，传给 `tr(key, *args)` 的参数按位置填充，不传参数时原样返回模板（供调用方后续自己 `.format`）。
+界面、报错、导出文档以及给模型的提示词都不再写死在代码里，统一放在 `app/strings/<locale>.json`，由 `app/i18n.py` 的 `tr()` 按 key 读取。
+当前提供 `zh-CN`（简体中文）与 `en-US`（English）两份表；key 的格式是「模块路径.类/函数.序号」（如 `ui.main_window.MainWindow._build_ui.12`），带占位符的模板用 `{0}`、`{1}`，传给 `tr(key, *args)` 的参数按位置填充，不传参数时原样返回模板（供调用方后续自己 `.format`）。
 
-改文案只需编辑这份 JSON；新增语言时复制一份同名 JSON（如 `en-US.json`），并用环境变量 `FREECODEMONKEY_LOCALE` 指定语言标识即可，找不到对应表会回落到 `zh-CN`。`tests/test_i18n.py` 会守卫「源码引用的 key 都存在」和「代码里没有残留中文硬编码」。
-
-#### 文本与字符串表
-
-界面、报错、导出文档以及给模型的提示词都不再写死在代码里，统一放在 `app/strings/zh-CN.json`，由 `app/i18n.py` 的 `tr()` 按 key 读取。
-key 的格式是「模块路径.类/函数.序号」（如 `ui.main_window.MainWindow._build_ui.12`）；带占位符的模板用 `{0}`、`{1}`，传给 `tr(key, *args)` 的参数按位置填充，不传参数时原样返回模板（供调用方后续自己 `.format`）。
-
-改文案只需编辑这份 JSON；新增语言时复制一份同名 JSON（如 `en-US.json`），并用环境变量 `FREECODEMONKEY_LOCALE` 指定语言标识即可，找不到对应表会回落到 `zh-CN`。`tests/test_i18n.py` 会守卫「源码引用的 key 都存在」和「代码里没有残留中文硬编码」。
+语言在菜单栏的「语言 / Language」子菜单里切换：选中后保存 `ui/locale` 配置并提示重启应用，重启后界面、报错与模型提示词一起按新语言加载
+（提示词、工具描述与部分控件常量在模块导入时就取了文案，所以采用重启而不是局部刷新）。开发时也可用环境变量 `FREECODEMONKEY_LOCALE` 临时覆盖。
+新增语言时在 `app/i18n.py` 的 `SUPPORTED_LOCALES` 登记、复制一份同名 JSON 并补全词条即可，菜单会自动出现该选项；某份表缺失的词条会回落到 `zh-CN`。
+`tests/test_i18n.py` 会守卫「各语言表键集合一致」「占位符一致」「源码引用的 key 都存在」「代码里没有残留中文硬编码」；`tests/test_language.py` 覆盖语言设置与菜单切换流程。
 
 #### 界面与主题
 

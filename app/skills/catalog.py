@@ -75,7 +75,7 @@ def selected_text(skills: list[Skill]) -> tuple[str, list[Skill]]:
         lines.extend(
             [
                 "",
-                f"### Skill: {skill.name}（{skill.scope_label}）",
+                f"### Skill: {skill.name}{tr('punctuation.lparen')}{skill.scope_label}{tr('punctuation.rparen')}",
                 tr("skills.catalog.selected_text.1", skill.description),
                 "",
                 tr("skills.catalog.selected_text.2"),

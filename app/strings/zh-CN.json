@@ -736,5 +736,20 @@
   "ui.widgets.mcp_picker.label.mcp": "MCP",
   "ui.widgets.mcp_picker.label.count": "MCP {0}/{1}",
   "ui.widgets.skill_panel.label.skills": "Skills",
-  "ui.widgets.prompt_input.label.agent": "Agent："
+  "ui.widgets.prompt_input.label.agent": "Agent：",
+  "locale.zh-CN.name": "简体中文",
+  "locale.en-US.name": "English",
+  "ui.main_window.MainWindow._create_menus.4": "语言",
+  "ui.main_window.MainWindow._on_language_selected.1": "切换语言",
+  "ui.main_window.MainWindow._on_language_selected.2": "界面语言已切换为 {0}。\n\n需要重启 {1} 才能生效，是否立即重启？",
+  "ui.main_window.MainWindow._on_language_selected.3": "立即重启",
+  "ui.main_window.MainWindow._on_language_selected.4": "稍后",
+  "ui.main_window.MainWindow._on_language_selected.5": "无法自动重启，请手动关闭并重新打开 {0}。",
+  "ui.main_window.MainWindow._on_language_selected.6": "语言设置已保存，重启后生效",
+  "punctuation.list_sep": "、",
+  "punctuation.colon": "：",
+  "punctuation.semicolon": "；",
+  "punctuation.comma": "，",
+  "punctuation.lparen": "（",
+  "punctuation.rparen": "）"
 }

@@ -221,7 +221,7 @@ class SkillPolicy:
         ]
         if ungranted:
             notes.append(
-                "skill " + "、".join(ungranted)
+                "skill " + tr("punctuation.list_sep").join(ungranted)
                 + tr("skills.permissions.SkillPolicy._recompute.1")
             )
         if grantable and not self._preapproved and any(s.allowed_tools for s in grantable):
@@ -229,7 +229,7 @@ class SkillPolicy:
                 tr("skills.permissions.SkillPolicy._recompute.2")
             )
         if self._denied:
-            notes.append(tr("skills.permissions.SkillPolicy._recompute.3") + "、".join(sorted(self._denied)))
+            notes.append(tr("skills.permissions.SkillPolicy._recompute.3") + tr("punctuation.list_sep").join(sorted(self._denied)))
         self._notes = notes
 
 

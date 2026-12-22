@@ -131,7 +131,7 @@ class PromptInput(QWidget):
             self._mode_combo.addItem(label, mode)
             self._mode_combo.setItemData(
                 self._mode_combo.count() - 1,
-                f"{label}：{tip}",
+                f"{label}{tr('punctuation.colon')}{tip}",
                 Qt.ItemDataRole.ToolTipRole,
             )
         default_index = self._mode_combo.findData(_DEFAULT_MODE)
@@ -143,7 +143,7 @@ class PromptInput(QWidget):
             self._permission_combo.addItem(label, mode)
             self._permission_combo.setItemData(
                 self._permission_combo.count() - 1,
-                f"{label}：{tip}",
+                f"{label}{tr('punctuation.colon')}{tip}",
                 Qt.ItemDataRole.ToolTipRole,
             )
         self._select_permission(_DEFAULT_PERMISSION)

@@ -353,7 +353,7 @@ class McpPage(QWidget):
 
     def _on_test_done(self, status: McpServerStatus, handle) -> None:
         if status.connected:
-            names = "、".join(tool.name for tool in status.tools[:6])
+            names = tr("punctuation.list_sep").join(tool.name for tool in status.tools[:6])
             more = "" if len(status.tools) <= 6 else tr("ui.dialogs.mcp_page.McpPage._on_test_done.1")
             self._show_result(
                 tr("ui.dialogs.mcp_page.McpPage._on_test_done.2", len(status.tools), names, more),

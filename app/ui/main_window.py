@@ -12,8 +12,9 @@ from typing import Callable
 
 from langchain_core.messages import BaseMessage
 from PyQt6.QtCore import QStandardPaths, Qt, pyqtSlot
-from PyQt6.QtGui import QAction
+from PyQt6.QtGui import QAction, QActionGroup
 from PyQt6.QtWidgets import (
+    QApplication,
     QComboBox,
     QFileDialog,
     QHBoxLayout,
@@ -50,7 +51,7 @@ from app.core import (
     get_spec,
     reasoning_effort_support,
 )
-from app.i18n import tr
+from app.i18n import SUPPORTED_LOCALE_CODES, tr
 from app.mcp import DISABLED_ERROR, McpClientManager, McpServerStore
 from app.mcp.tools import build_mcp_tools
 from app.rules import (
@@ -75,6 +76,7 @@ from app.ui.export import (
     write_markdown,
 )
 from app.ui.icons import icon
+from app.ui.relaunch import relaunch
 from app.ui.rules_watcher import RulesWatcher
 from app.ui.skills_watcher import SkillsWatcher
 from app.ui.sessions import (
@@ -326,8 +328,78 @@ class MainWindow(QMainWindow):
         edit_menu.addAction(self._task_queue_action)
         edit_menu.addAction(self._skills_panel_action)
 
+        # 语言子菜单：列出所有支持的语言（用各语言自己的名字），单选后提示重启
+        self._language_menu = self.menuBar().addMenu(
+            tr("ui.main_window.MainWindow._create_menus.4")
+        )
+        self._language_group = QActionGroup(self)
+        self._language_group.setExclusive(True)
+        self._language_actions: dict[str, QAction] = {}
+        language_labels = {
+            "zh-CN": tr("locale.zh-CN.name"),
+            "en-US": tr("locale.en-US.name"),
+        }
+        for code in SUPPORTED_LOCALE_CODES:
+            action = QAction(language_labels.get(code, code), self)
+            action.setCheckable(True)
+            action.setChecked(code == self._settings.locale)
+            action.setData(code)
+            action.triggered.connect(
+                lambda _checked=False, value=code: self._on_language_selected(value)
+            )
+            self._language_group.addAction(action)
+            self._language_menu.addAction(action)
+            self._language_actions[code] = action
+
         help_menu = self.menuBar().addMenu(tr("ui.main_window.MainWindow._create_menus.3"))
         help_menu.addAction(self._about_action)
+
+    def _on_language_selected(self, code: str) -> None:
+        """菜单里选了新语言：先保存设置，再询问是否立即重启应用。"""
+        if code not in self._language_actions or code == self._settings.locale:
+            return
+        self._settings.locale = code
+        self._settings.sync()
+        label = self._language_actions[code].text()
+        if self._confirm_language_restart(label):
+            if relaunch():
+                app = QApplication.instance()
+                if app is not None:
+                    app.quit()
+                return
+            QMessageBox.warning(
+                self,
+                tr("ui.main_window.MainWindow._on_language_selected.1"),
+                tr("ui.main_window.MainWindow._on_language_selected.5", APP_NAME),
+            )
+        else:
+            self.statusBar().showMessage(
+                tr("ui.main_window.MainWindow._on_language_selected.6"), 5000
+            )
+
+    def _confirm_language_restart(self, label: str) -> bool:
+        """询问是否立即重启，让新语言在整个应用里生效。"""
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle(tr("ui.main_window.MainWindow._on_language_selected.1"))
+        box.setText(
+            tr(
+                "ui.main_window.MainWindow._on_language_selected.2",
+                label,
+                APP_NAME,
+            )
+        )
+        restart_button = box.addButton(
+            tr("ui.main_window.MainWindow._on_language_selected.3"),
+            QMessageBox.ButtonRole.AcceptRole,
+        )
+        box.addButton(
+            tr("ui.main_window.MainWindow._on_language_selected.4"),
+            QMessageBox.ButtonRole.RejectRole,
+        )
+        box.setDefaultButton(restart_button)
+        box.exec()
+        return box.clickedButton() is restart_button
 
     def _connect_signals(self) -> None:
         self._prompt_input.submitted.connect(self._on_submit)
@@ -596,7 +668,7 @@ class MainWindow(QMainWindow):
         只改选项，不抢状态栏。
         """
         overridden = self._skills.overridden
-        note = tr("ui.main_window.MainWindow._sync_skills.1") + "、".join(overridden) if overridden else ""
+        note = tr("ui.main_window.MainWindow._sync_skills.1") + tr("punctuation.list_sep").join(overridden) if overridden else ""
         self._skill_panel.set_skills(
             self._skills.skills, self._skills.disabled, note=note
         )
@@ -1398,14 +1470,14 @@ class MainWindow(QMainWindow):
             origin = tr("ui.main_window.MainWindow._start_task.5") if auto_matched else tr("ui.main_window.MainWindow._start_task.6")
             self._chat_view.append_system(
                 tr("ui.main_window.MainWindow._start_task.7", origin)
-                + "、".join(s.name for s in active_skills)
+                + tr("punctuation.list_sep").join(s.name for s in active_skills)
                 + (tr("ui.main_window.MainWindow._start_task.8") if auto_matched else "")
             )
         dropped = [name for name in selected_names if name not in preloaded]
         if dropped:
             self._chat_view.append_system(
                 tr("ui.main_window.MainWindow._start_task.9")
-                + "、".join(dropped)
+                + tr("punctuation.list_sep").join(dropped)
             )
         if policy.note:
             self._chat_view.append_system(tr("ui.main_window.MainWindow._start_task.10") + policy.note)
@@ -1418,10 +1490,10 @@ class MainWindow(QMainWindow):
             ]
             parts = []
             if project_names:
-                parts.append(tr("ui.main_window.MainWindow._start_task.11") + "、".join(project_names))
+                parts.append(tr("ui.main_window.MainWindow._start_task.11") + tr("punctuation.list_sep").join(project_names))
             if user_names:
-                parts.append(tr("ui.main_window.MainWindow._start_task.12") + "、".join(user_names))
-            self._chat_view.append_system(tr("ui.main_window.MainWindow._start_task.13") + "；".join(parts))
+                parts.append(tr("ui.main_window.MainWindow._start_task.12") + tr("punctuation.list_sep").join(user_names))
+            self._chat_view.append_system(tr("ui.main_window.MainWindow._start_task.13") + tr("punctuation.semicolon").join(parts))
         # 立刻存档：标题跟着第一条消息定下来，任务中途崩掉也不至于丢掉提问
         self._save_active_session()
         self._files_changed = False

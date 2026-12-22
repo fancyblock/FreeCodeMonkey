@@ -11,6 +11,7 @@ import json
 from PyQt6.QtCore import QByteArray, QSettings
 
 from app.constants import APP_NAME, APP_ORG, THEME_MODES, THEME_SYSTEM
+from app.i18n import DEFAULT_LOCALE, SUPPORTED_LOCALE_CODES, normalize_locale
 
 
 class Settings:
@@ -121,6 +122,21 @@ class Settings:
         self._q.setValue(
             "agent/workspace_history_json",
             json.dumps(list(value), ensure_ascii=False),
+        )
+
+    # ---- 语言 ----
+    @property
+    def locale(self) -> str:
+        """界面语言标识（如 zh-CN / en-US）；非法值回落到默认语言。"""
+        value = normalize_locale(self._q.value("ui/locale", DEFAULT_LOCALE, str))
+        return value if value in SUPPORTED_LOCALE_CODES else DEFAULT_LOCALE
+
+    @locale.setter
+    def locale(self, value: str) -> None:
+        normalized = normalize_locale(value)
+        self._q.setValue(
+            "ui/locale",
+            normalized if normalized in SUPPORTED_LOCALE_CODES else DEFAULT_LOCALE,
         )
 
     # ---- 外观 ----

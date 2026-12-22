@@ -19,12 +19,9 @@ runtime.prepare_gui_run()
 
 from PyQt6.QtWidgets import QApplication  # noqa: E402  必须在 runtime 之后
 
+from app import i18n  # noqa: E402
 from app.config import Settings  # noqa: E402
 from app.constants import APP_NAME, APP_ORG, APP_VERSION, THEME_SYSTEM  # noqa: E402
-from app.core import ProviderManager  # noqa: E402
-from app.ui import MainWindow  # noqa: E402
-from app.ui.branding import app_icon  # noqa: E402
-from app.ui.theme import apply_theme_mode  # noqa: E402
 
 
 def main() -> int:
@@ -35,6 +32,15 @@ def main() -> int:
 
     app = QApplication(sys.argv)
     settings = Settings()
+    # 语言必须在导入界面与提示词模块之前定下来：不少模块在导入时就会取文案，
+    # 之后再改就来不及了。切换语言后的重启会走到这里读取新设置。
+    i18n.set_locale(settings.locale)
+
+    from app.core import ProviderManager  # noqa: PLC0415
+    from app.ui import MainWindow  # noqa: PLC0415
+    from app.ui.branding import app_icon  # noqa: PLC0415
+    from app.ui.theme import apply_theme_mode  # noqa: PLC0415
+
     # 风格、字体与全局样式表都按持久化的主题模式装好
     apply_theme_mode(app, settings.theme_mode)
 

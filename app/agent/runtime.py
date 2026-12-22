@@ -295,7 +295,7 @@ class AgentRuntime:
         project_rules: str = "",
     ) -> None:
         if mode not in PROMPTS:
-            raise ValueError(tr("agent.runtime.AgentRuntime.__init__.1", mode, '、'.join(PROMPTS)))
+            raise ValueError(tr("agent.runtime.AgentRuntime.__init__.1", mode, tr("punctuation.list_sep").join(PROMPTS)))
         self._model = model
         self._workspace = workspace
         self._approval = approval
@@ -488,7 +488,7 @@ class AgentRuntime:
         tool = self._workspace.get(name)
         policy = self._skill_policy
         if tool is None:
-            available = "、".join(t.name for t in self._workspace.tools())
+            available = tr("punctuation.list_sep").join(t.name for t in self._workspace.tools())
             result = tr("agent.runtime.AgentRuntime._handle_call.1", name, available)
         elif self._mode == "plan" and tool.requires_approval:
             result = (

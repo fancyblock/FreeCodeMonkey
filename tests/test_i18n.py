@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ast
 import os
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -54,6 +55,7 @@ def docstring_ids(tree: ast.AST) -> set[int]:
 class StringTableTest(unittest.TestCase):
     def tearDown(self) -> None:
         os.environ.pop(i18n.LOCALE_ENV, None)
+        i18n.set_locale(None)
         i18n.reload_strings()
 
     def test_table_is_populated_with_non_empty_strings(self) -> None:
@@ -63,6 +65,44 @@ class StringTableTest(unittest.TestCase):
             self.assertTrue(key.strip(), "键不能为空")
             self.assertIsInstance(value, str)
             self.assertTrue(value.strip(), f"词条为空：{key}")
+
+    def test_all_locales_have_the_same_keys(self) -> None:
+        """每份语言表的键集合必须与默认表一致，且词条都非空。"""
+        base = i18n.strings("zh-CN")
+        for code in i18n.SUPPORTED_LOCALE_CODES:
+            table = i18n.strings(code)
+            self.assertEqual(set(table), set(base), f"语言表键不一致：{code}")
+            for key, value in table.items():
+                self.assertTrue(str(value).strip(), f"{code} 词条为空：{key}")
+
+    def test_placeholders_match_across_locales(self) -> None:
+        """同一键的各语言模板必须保留完全相同的占位符（顺序可换，写法不能变）。"""
+        pattern = re.compile(r"\{[^{}]*\}")
+        base = i18n.strings("zh-CN")
+        for code in i18n.SUPPORTED_LOCALE_CODES:
+            if code == i18n.DEFAULT_LOCALE:
+                continue
+            table = i18n.strings(code)
+            for key, source in base.items():
+                self.assertEqual(
+                    sorted(pattern.findall(table[key])),
+                    sorted(pattern.findall(source)),
+                    f"{code} 占位符不一致：{key}",
+                )
+
+    def test_tr_switches_language_and_normalizes_aliases(self) -> None:
+        i18n.set_locale("en-US")
+        self.assertEqual(tr("mcp.disabled_error"), "Disabled")
+        self.assertEqual(
+            tr("ui.widgets.mcp_picker.label.count", 2, 5), "MCP 2/5"
+        )
+        # 常见简写也能识别
+        i18n.set_locale("en")
+        self.assertEqual(i18n.active_locale(), "en-US")
+        self.assertEqual(tr("mcp.disabled_error"), "Disabled")
+        i18n.set_locale(None)
+        self.assertEqual(i18n.active_locale(), "zh-CN")
+        self.assertEqual(tr("mcp.disabled_error"), "已禁用")
 
     def test_every_referenced_key_exists(self) -> None:
         """源码里 tr("...") 的字面量键必须在表里，且键必须是字面量。"""
@@ -109,11 +149,12 @@ class StringTableTest(unittest.TestCase):
 
     def test_templates_have_balanced_braces(self) -> None:
         formatter = Formatter()
-        for key, value in i18n.strings("zh-CN").items():
-            try:
-                list(formatter.parse(value))
-            except ValueError as exc:
-                self.fail(f"模板花括号不配对：{key}（{exc}）")
+        for code in i18n.SUPPORTED_LOCALE_CODES:
+            for key, value in i18n.strings(code).items():
+                try:
+                    list(formatter.parse(value))
+                except ValueError as exc:
+                    self.fail(f"模板花括号不配对：{code}/{key}（{exc}）")
 
     def test_tr_formats_positional_args(self) -> None:
         self.assertEqual(

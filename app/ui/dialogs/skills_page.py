@@ -145,7 +145,7 @@ class SkillsPage(QWidget):
         enabled = len(self._registry.enabled)
         total = len(self._registry.skills)
         overridden = self._registry.overridden
-        note = tr("ui.dialogs.skills_page.SkillsPage._load_list.1", '、'.join(overridden)) if overridden else ""
+        note = tr("ui.dialogs.skills_page.SkillsPage._load_list.1", tr("punctuation.list_sep").join(overridden)) if overridden else ""
         self._paths_label.setText(
             tr("ui.dialogs.skills_page.SkillsPage._load_list.2", self._registry.workspace_dir, self._registry.user_dir, total, enabled, note)
         )
@@ -161,7 +161,7 @@ class SkillsPage(QWidget):
             self._issues_label.clear()
             self._issues_label.hide()
             return
-        lines = [f"• {issue.path.name}：{issue.reason}" for issue in issues[:8]]
+        lines = [f"• {issue.path.name}{tr('punctuation.colon')}{issue.reason}" for issue in issues[:8]]
         if len(issues) > 8:
             lines.append(tr("ui.dialogs.skills_page.SkillsPage._show_issues.1", len(issues) - 8))
         self._issues_label.setText(tr("ui.dialogs.skills_page.SkillsPage._show_issues.2") + "\n".join(lines))
@@ -183,9 +183,9 @@ class SkillsPage(QWidget):
             self._grant_check.setEnabled(False)
             return
         triggers_line = tr("ui.dialogs.skills_page.SkillsPage._on_item_changed.1", skill.triggers) if skill.triggers else ""
-        allowed = "、".join(skill.allowed_tools) or tr("ui.dialogs.skills_page.SkillsPage._on_item_changed.2")
-        denied = "、".join(skill.disallowed_tools) or tr("ui.dialogs.skills_page.SkillsPage._on_item_changed.3")
-        scripts = "、".join(skill.scripts) or tr("ui.dialogs.skills_page.SkillsPage._on_item_changed.4")
+        allowed = tr("punctuation.list_sep").join(skill.allowed_tools) or tr("ui.dialogs.skills_page.SkillsPage._on_item_changed.2")
+        denied = tr("punctuation.list_sep").join(skill.disallowed_tools) or tr("ui.dialogs.skills_page.SkillsPage._on_item_changed.3")
+        scripts = tr("punctuation.list_sep").join(skill.scripts) or tr("ui.dialogs.skills_page.SkillsPage._on_item_changed.4")
         self._preview.setPlainText(
             tr("ui.dialogs.skills_page.SkillsPage._on_item_changed.5", skill.name, skill.scope_label, skill.description, triggers_line, allowed, denied, scripts, skill.skill_file, skill.body)
         )

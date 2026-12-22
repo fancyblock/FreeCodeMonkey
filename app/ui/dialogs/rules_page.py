@@ -269,7 +269,7 @@ class RulesPage(QWidget):
             ]
             if overridden:
                 lines.append(
-                    tr("ui.dialogs.rules_page.RulesPage._load_list.5") + "、".join(self._registry.overridden)
+                    tr("ui.dialogs.rules_page.RulesPage._load_list.5") + tr("punctuation.list_sep").join(self._registry.overridden)
                 )
         else:
             rules = self._registry.rules_for(SCOPE_PROJECT)
@@ -296,7 +296,7 @@ class RulesPage(QWidget):
             self._issues_label.hide()
             return
         lines = [
-            f"• {tr("ui.dialogs.rules_page.RulesPage._show_issues.1") if issue.scope == SCOPE_USER else ''}{issue.path.name}：{issue.reason}"
+            f"• {tr("ui.dialogs.rules_page.RulesPage._show_issues.1") if issue.scope == SCOPE_USER else ''}{issue.path.name}{tr("punctuation.colon")}{issue.reason}"
             for issue in issues[:8]
         ]
         if len(issues) > 8:

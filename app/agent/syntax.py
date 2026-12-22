@@ -310,9 +310,9 @@ def outline(ws: Workspace, path: str = ".", depth: int = 1, name_filter: str = "
         if truncated:
             break
 
-    header = f"# {ws.rel(base)}（depth={depth}"
+    header = f"# {ws.rel(base)}{tr('punctuation.lparen')}depth={depth}"
     if pattern is not None:
-        header += f"，name_filter={name_filter!r}"
+        header += f"{tr('punctuation.comma')}name_filter={name_filter!r}"
     header += tr("agent.syntax.outline.4", len(files), total)
 
     if not entries:
@@ -393,7 +393,7 @@ def read_symbol(ws: Workspace, path: str, name: str, line: int = 0) -> str:
     header = tr("agent.syntax.read_symbol.5", rel, start, clipped, symbol.qualname, symbol.kind, end - start + 1)
     if clipped < end:
         header += tr("agent.syntax.read_symbol.6", end - clipped)
-    header += "）"
+    header += tr("punctuation.rparen")
     return f"{header}\n{body}"
 
 

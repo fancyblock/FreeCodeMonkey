@@ -31,7 +31,7 @@ MAX_ACTIVE_SKILLS = 3  # 单轮最多激活几篇正文
 
 def _skill_text(skill: Skill) -> str:
     parts = [
-        f"# Skill: {skill.name}（{skill.scope_label}）",
+        f"# Skill: {skill.name}{tr('punctuation.lparen')}{skill.scope_label}{tr('punctuation.rparen')}",
         tr("skills.tools._skill_text.1", skill.description),
         "",
         tr("skills.tools._skill_text.2"),
@@ -87,11 +87,11 @@ def build_skill_tools(
             )
         skill = by_name.get(name)
         if skill is None:
-            available = "、".join(by_name)
+            available = tr("punctuation.list_sep").join(by_name)
             return tr("skills.tools.build_skill_tools.use_skill.3", name, available)
         if name not in loaded and len(loaded) >= MAX_ACTIVE_SKILLS:
             return (
-                tr("skills.tools.build_skill_tools.use_skill.4", MAX_ACTIVE_SKILLS, '、'.join(loaded))
+                tr("skills.tools.build_skill_tools.use_skill.4", MAX_ACTIVE_SKILLS, tr("punctuation.list_sep").join(loaded))
             )
         text = _skill_text(skill)
         loaded[name] = text

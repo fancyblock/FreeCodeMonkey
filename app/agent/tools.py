@@ -159,7 +159,7 @@ class Workspace:
         """执行工具。任何失败都转成文本，不向调用方抛异常。"""
         tool = self.get(name)
         if tool is None:
-            available = "、".join(t.name for t in self._tools)
+            available = tr("punctuation.list_sep").join(t.name for t in self._tools)
             return tr("agent.tools.Workspace.call.1", name, available)
         if not isinstance(args, dict):
             args = {}
@@ -280,7 +280,7 @@ class Workspace:
             raise ToolError(tr("agent.tools.Workspace._list_dir.1", self._rel(base)))
         depth = max(1, min(_as_int(args.get("depth"), 1), 3))
 
-        lines: list[str] = [f"# {self._rel(base)}（depth={depth}）"]
+        lines: list[str] = [f"# {self._rel(base)}{tr('punctuation.lparen')}depth={depth}{tr('punctuation.rparen')}"]
         queue: list[tuple[Path, int]] = [(base, 0)]
         truncated = False
         while queue and not truncated:

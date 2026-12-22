@@ -2,7 +2,7 @@
 
 所有面向用户或模型的文案都放在 ``app/strings/<locale>.json``，代码里用
 :func:`tr` 按键取文本，不再内联字面量。新增语言只需在同目录增加一份同名
-JSON，并把 ``FREECODEMONKEY_LOCALE`` 指过去，调用方不用改。
+JSON，在 :data:`SUPPORTED_LOCALES` 里登记，界面菜单就会多出对应选项。
 
 约定：
 - 键按模块与作用域分层，例如
@@ -26,13 +26,55 @@ DEFAULT_LOCALE = "zh-CN"
 LOCALE_ENV = "FREECODEMONKEY_LOCALE"
 STRINGS_DIR = Path(__file__).resolve().parent / "strings"
 
+# 支持的语言：语言标识与通常写法（别名）都归一到规范标识
+SUPPORTED_LOCALES: tuple[tuple[str, str], ...] = (
+    ("zh-CN", "简体中文"),
+    ("en-US", "English"),
+)
+SUPPORTED_LOCALE_CODES = tuple(code for code, _ in SUPPORTED_LOCALES)
+_LOCALE_ALIASES = {
+    "zh": "zh-CN",
+    "zh-cn": "zh-CN",
+    "zh-hans": "zh-CN",
+    "zh-hans-cn": "zh-CN",
+    "en": "en-US",
+    "en-us": "en-US",
+    "en-gb": "en-US",
+}
+
+# 运行时通过 set_locale() 指定的语言；环境变量优先级更高，方便测试与临时覆盖
+_override_locale: str | None = None
 _warned_keys: set[str] = set()
 
 
+def normalize_locale(value: str) -> str:
+    """把 zh / en / en_US 等写法归一到规范语言标识；不认识的保持原样。"""
+    raw = value.strip()
+    if not raw:
+        return ""
+    lowered = raw.replace("_", "-").lower()
+    if lowered in _LOCALE_ALIASES:
+        return _LOCALE_ALIASES[lowered]
+    for code in SUPPORTED_LOCALE_CODES:
+        if lowered == code.lower():
+            return code
+    return raw
+
+
 def active_locale() -> str:
-    """当前语言标识；可用环境变量覆盖，默认简体中文。"""
+    """当前语言标识；环境变量优先，其次 set_locale()，默认简体中文。"""
     value = os.environ.get(LOCALE_ENV, "").strip()
-    return value or DEFAULT_LOCALE
+    if value:
+        return normalize_locale(value)
+    return _override_locale or DEFAULT_LOCALE
+
+
+def set_locale(locale_name: str | None) -> None:
+    """设置运行时语言（传 None 恢复默认）。不会自动刷新已构建的界面。"""
+    global _override_locale
+    normalized = normalize_locale(locale_name or "")
+    _override_locale = normalized or None
+    _warned_keys.clear()
 
 
 @lru_cache(maxsize=None)
@@ -62,7 +104,11 @@ def strings(locale_name: str | None = None) -> dict[str, str]:
 
 def tr(key: str, *args: object, **kwargs: object) -> str:
     """按 key 取文案；传了参数时按模板格式化。"""
-    text = _load(active_locale()).get(key)
+    locale_name = active_locale()
+    text = _load(locale_name).get(key)
+    if text is None and locale_name != DEFAULT_LOCALE:
+        # 某份语言表缺词条时回落默认语言，至少别把键名直接甩给用户
+        text = _load(DEFAULT_LOCALE).get(key)
     if text is None:
         if key not in _warned_keys:
             _warned_keys.add(key)

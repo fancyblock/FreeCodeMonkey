@@ -91,7 +91,7 @@ class SkillPicker(QPushButton):
     def _update_label(self) -> None:
         count = len(self._selected)
         self.setText(f"Skills ({count})" if count else "Skills")
-        names = "、".join(self._selected) if count else tr("ui.widgets.skill_picker.SkillPicker._update_label.1")
+        names = tr("punctuation.list_sep").join(self._selected) if count else tr("ui.widgets.skill_picker.SkillPicker._update_label.1")
         self.setToolTip(
             tr("ui.widgets.skill_picker.SkillPicker._update_label.2", names)
         )
